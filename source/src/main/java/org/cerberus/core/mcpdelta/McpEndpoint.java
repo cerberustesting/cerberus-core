@@ -63,6 +63,13 @@ public final class McpEndpoint {
 
     private java.util.function.Consumer<CallRecord> listener = r -> { };
 
+    /** Tool calls run here, so that a call that outlives its budget still gets an answer before the client gives up. */
+    private static final java.util.concurrent.ExecutorService WORKERS = java.util.concurrent.Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "mcpdelta-call");
+        t.setDaemon(true);
+        return t;
+    });
+
     public McpEndpoint(Context ctx) {
         this.ctx = ctx;
         for (Tool t : Tools.all(ctx)) {
@@ -189,20 +196,46 @@ public final class McpEndpoint {
             text = "unknown tool " + name + "; tools: " + String.join(", ", tools.keySet());
             isError = true;
         } else {
+            // A call answers within its budget: work that takes longer goes on, and the answer says what is done so far.
+            org.cerberus.core.mcpdelta.util.CallContext.Call call = new org.cerberus.core.mcpdelta.util.CallContext.Call(
+                    System.currentTimeMillis() + ctx.config.callBudgetSeconds * 1000L);
+            org.cerberus.core.mcpdelta.util.CallContext.begin(call);
+            org.cerberus.core.mcpdelta.util.CallContext.Snapshot who = org.cerberus.core.mcpdelta.util.CallContext.snapshot();
+            JsonNode args = params.path("arguments");
+            java.util.concurrent.Future<Object[]> work = WORKERS.submit(() -> {
+                org.cerberus.core.mcpdelta.util.CallContext.restore(who);
+                try {
+                    return outcome(tool, args);
+                } finally {
+                    org.cerberus.core.mcpdelta.util.CallContext.clear();
+                }
+            });
+            Object[] o;
             try {
-                text = tool.call(params.path("arguments"));
-            } catch (Tool.ToolError e) {
-                text = e.getMessage();
-                isError = true;
-            } catch (org.cerberus.core.mcpdelta.doc.DocException e) {
-                text = "nothing written:\n" + e.getMessage();
-                isError = true;
-            } catch (RuntimeException | LinkageError e) {
-                text = "failed: " + e;
-                isError = true;
+                o = work.get(ctx.config.callBudgetSeconds + 5L, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                o = new Object[]{late(name, call.progress()), false};
+                WORKERS.submit(() -> {
+                    try {
+                        Object[] done = work.get();
+                        log(name + " (finished after its answer)", 0, String.valueOf(done[0]).length(), (Boolean) done[1], -1);
+                    } catch (Exception ignored) {
+                        // logged by the call itself
+                    }
+                });
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                o = new Object[]{"interrupted", true};
+            } catch (java.util.concurrent.ExecutionException e) {
+                o = new Object[]{"failed: " + e.getCause(), true};
+            }
+            text = (String) o[0];
+            isError = (Boolean) o[1];
+            for (org.cerberus.core.mcpdelta.util.CallContext.Image img : call.images()) {
+                content.addObject().put("type", "image").put("data", img.base64()).put("mimeType", img.mimeType());
             }
         }
-        content.addObject().put("type", "text").put("text", text);
+        content.insertObject(0).put("type", "text").put("text", text);
         r.put("isError", isError);
         long ms = (System.nanoTime() - t0) / 1_000_000;
         log(name, params.path("arguments").toString().length(), text.length(), isError, ms);
@@ -213,6 +246,32 @@ public final class McpEndpoint {
             // an audit log must never break a call
         }
         return r;
+    }
+
+    /** The tool's answer and whether it is an error. */
+    private static Object[] outcome(Tool tool, JsonNode args) {
+        try {
+            return new Object[]{tool.call(args), false};
+        } catch (Tool.ToolError e) {
+            return new Object[]{e.getMessage(), true};
+        } catch (org.cerberus.core.mcpdelta.doc.DocException e) {
+            return new Object[]{"nothing written:\n" + e.getMessage(), true};
+        } catch (RuntimeException | LinkageError e) {
+            return new Object[]{"failed: " + e, true};
+        }
+    }
+
+    /** The answer of a call still working when its time is up: what it did, and how to follow it without doing it again. */
+    private String late(String tool, String progress) {
+        String done = progress == null ? "nothing applied yet" : progress;
+        String follow = switch (tool) {
+            case "write" -> "read journal shows whether it was applied";
+            case "run" -> "run {tag} follows it (the tag is in what was done; read executions shows the latest ones)";
+            case "undo" -> "read journal shows whether it was undone";
+            default -> "call it again in a moment";
+        };
+        return "still working after " + ctx.config.callBudgetSeconds + " s, so this answer is sent before the client gives up;"
+                + " the call goes on on the server. Done so far: " + done + ". Do not send it again: " + follow + ".";
     }
 
     private void log(String tool, int argChars, int resultChars, boolean error, long ms) {

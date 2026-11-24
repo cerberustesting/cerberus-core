@@ -77,9 +77,36 @@ missing and changes nothing.
   browser request is served only from the instance's own origin or an origin listed in
   `org.cerberus.mcpdelta.allowedOrigins`; anything else gets `403 Origin not allowed`.
 - **Size.** A request body above 10 MB is refused (`413`).
+- **Secrets in answers.** Values that are secrets never reach the model: Delta shows `***` for
+  service and robot passwords, data library entries that are encrypted or named like a secret
+  (`password`, `token`, `api key`, `client secret`…), service headers and body parameters carrying a
+  credential (`Authorization`, `Bearer …`, a JWT), and the properties of an execution named like a
+  secret (also where the engine repeats their value in a message). Writing `***` back keeps the stored
+  value, so a document read and written back never loses a secret.
 - **Journal.** `undo` relies on a journal holding the rows exactly as they were before each write,
   secrets included (datalib passwords, service headers). It is kept in
   `<catalina.base>/mcpdelta` by default, a folder the web app never serves, and should stay so.
+
+## Long runs and answers
+
+- A call always answers within about 50 seconds, the time MCP clients wait. A `run` waits up to
+  45 seconds, then says where each running execution is (step, time so far, usual duration);
+  `run {tag}` goes on waiting. If a call needs more time (a slow database or robot), it answers with
+  what it has already done (`write applied as d12`, `queued under tag X`) and the work goes on.
+- Cerberus' queue stops waiting for the engine after `cerberus_queueexecution_timeout` (10 minutes
+  by default) and marks the entry `ERROR` / `Read timed out`, while the execution goes on. Delta
+  follows the execution itself and reports its real status, with a note saying why the queue shows
+  `ERROR`. It never queues such an execution again.
+- A run can carry its own tag (`run {refs, tag:"TNR-VP-20261124-S02"}`, also in `write {run:{tag}}`).
+
+## Reading executions
+
+- `read run:<id>` folds the execution: values are cut at 40 characters, and the answer says so.
+  `read run:<id> props=a,b` gives those properties whole; `full:true` gives every line, message and
+  value whole.
+- Every file of an execution is listed with its id. `read file:<id>` returns a log or a text file, a
+  page source as an outline, a screenshot as an image the model sees (scaled down above 1568 px).
+  `read file:<id> raw from=N` returns the file as stored, from character N.
 
 ## JVM properties (all optional)
 

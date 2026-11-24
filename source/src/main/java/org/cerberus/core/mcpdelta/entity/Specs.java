@@ -98,10 +98,12 @@ public final class Specs {
                         text("avroSchemaValue", "AvroSchemaValue"), text("parentService", "ParentContentService", null),
                         text("collection", "Collection"), text("simulation", "SimulationParameters"))
                 .children(child("content", "appservicecontent").link("Service", "Service").keys(text("key", "Key"))
-                                .fields(text("value", "Value"), num("sort", "Sort", "10"), bool("active", "IsActive", "1"))
+                                .fields(text("value", "Value").hiddenWhen(r -> Spec.secretName(r.s("Key")) || Spec.secretValue(r.s("Value"))),
+                                        num("sort", "Sort", "10"), bool("active", "IsActive", "1"))
                                 .description("Description").order("Sort, `Key`"),
                         child("header", "appserviceheader").link("Service", "Service").keys(text("key", "Key"))
-                                .fields(text("value", "Value"), num("sort", "Sort", "10"), bool("active", "IsActive", "1"))
+                                .fields(text("value", "Value").hiddenWhen(r -> Spec.secretName(r.s("Key")) || Spec.secretValue(r.s("Value"))),
+                                        num("sort", "Sort", "10"), bool("active", "IsActive", "1"))
                                 .description("Description").order("Sort, `Key`"))
                 .order("Service").list("type", "method", "application").filter("Application"));
 
@@ -226,7 +228,9 @@ public final class Specs {
                         text("method", "Method"), text("envelope", "Envelope", null), text("databaseCsv", "DatabaseCsv"),
                         text("csvUrl", "CsvUrl"), text("separator", "Separator"), bool("ignoreFirstLine", "IgnoreFirstLine", "0"))
                 .children(child("sub", "testdatalibdata").link("TestDataLibID", "TestDataLibID").keys(text("subdata", "SubData"))
-                        .fields(text("value", "Value"), text("column", "Column"), text("parsing", "ParsingAnswer"),
+                        .fields(text("value", "Value").hiddenWhen(r -> "Y".equalsIgnoreCase(r.s("Encrypt")) || Spec.secretName(r.s("SubData"))
+                                        || Spec.secretName(r.s("Column")) || Spec.secretValue(r.s("Value"))),
+                                text("column", "Column"), text("parsing", "ParsingAnswer"),
                                 text("position", "ColumnPosition"), yn("encrypt", "Encrypt", "N"))
                         .description("Description").id("TestDataLibDataID").audit(Audit.NONE).order("SubData"))
                 .order("Name, `system`, Environment, Country").list("type", "group").filter("Type"));

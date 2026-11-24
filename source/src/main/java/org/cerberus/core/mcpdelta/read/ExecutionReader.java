@@ -59,16 +59,88 @@ public final class ExecutionReader {
 
     /** One execution, folded unless {@code full}. */
     public String execution(String id, boolean full) {
-        long exeId;
-        try {
-            exeId = Long.parseLong(id.replace("#", "").trim());
-        } catch (NumberFormatException e) {
-            return "!! run:<execution id>, got '" + id + "'";
-        }
-        return ctx.db.read(c -> render(c, exeId, full));
+        return execution(id, full, Integer.MAX_VALUE);
     }
 
-    private String render(Connection c, long id, boolean full) throws SQLException {
+    /**
+     * "run:&lt;id&gt;" folded (values cut short, said so), "run:&lt;id&gt; props=a,b" those properties of the run in full,
+     * {@code full}: every line, message and value whole, within {@code room} characters (what does not fit is named).
+     */
+    public String execution(String ref, boolean full, int room) {
+        String[] parts = ref.trim().split("\\s+", 2);
+        long exeId;
+        try {
+            exeId = Long.parseLong(parts[0].replace("#", "").trim());
+        } catch (NumberFormatException e) {
+            return "!! run:<execution id> [props=name,name], got '" + ref + "'";
+        }
+        String rest = parts.length > 1 ? parts[1].trim() : "";
+        if (rest.toLowerCase(Locale.ROOT).startsWith("props=") || rest.toLowerCase(Locale.ROOT).startsWith("prop=")) {
+            List<String> names = new ArrayList<>();
+            for (String n : rest.substring(rest.indexOf('=') + 1).split(",")) {
+                if (!n.isBlank()) {
+                    names.add(n.trim());
+                }
+            }
+            return ctx.db.read(c -> properties(c, exeId, names));
+        }
+        return ctx.db.read(c -> render(c, exeId, full, room));
+    }
+
+    /** The named properties of a run, whole (Cerberus has already hidden its secrets in them). */
+    private String properties(Connection c, long id, List<String> names) throws SQLException {
+        Row e = Db.one(c, "SELECT ID, Test, TestCase, ControlStatus FROM testcaseexecution WHERE ID=?", id);
+        if (e == null) {
+            return "!! execution " + id + " does not exist";
+        }
+        StringBuilder sb = new StringBuilder("#").append(id).append(' ').append(e.s("Test")).append('/').append(e.s("TestCase"))
+                .append(' ').append(e.s("ControlStatus")).append(" · properties in full\n");
+        List<Row> data = Db.query(c, "SELECT Property, `Index`, Value, RC, RMessage FROM testcaseexecutiondata WHERE ID=? ORDER BY Property, `Index`", id);
+        List<String> missing = new ArrayList<>();
+        for (String n : names) {
+            List<Row> found = data.stream().filter(r -> r.s("Property").equalsIgnoreCase(n)).toList();
+            if (found.isEmpty()) {
+                missing.add(n);
+            }
+            for (Row r : found) {
+                sb.append(propLine(r, true)).append('\n');
+            }
+        }
+        if (!missing.isEmpty()) {
+            List<String> all = data.stream().map(r -> r.s("Property")).distinct().toList();
+            sb.append("!! not in this run: ").append(String.join(", ", missing)).append(" — its properties: ")
+                    .append(Text.truncate(String.join(", ", all), 1500)).append('\n');
+        }
+        return masked(sb.toString(), data);
+    }
+
+    /**
+     * The text with the values of the run's secret properties replaced by ***: the engine repeats a value in the messages
+     * of the actions that compute or use it ("Property 'API_TOKEN' has been calculated with value '…'").
+     */
+    public static String masked(String text, List<Row> data) {
+        String out = text;
+        for (Row r : data) {
+            String v = r.s("Value");
+            boolean secret = org.cerberus.core.mcpdelta.entity.Spec.secretName(r.s("Property")) || org.cerberus.core.mcpdelta.entity.Spec.secretValue(v);
+            if (secret && v.length() >= 4) {
+                out = out.replace(v, "***");
+            }
+        }
+        return out;
+    }
+
+    /** "name = value" for a run's property; a value on several lines keeps them, indented. */
+    private static String propLine(Row r, boolean whole) {
+        // Cerberus hides the values it knows are secret; a property whose name says it is one is hidden here too.
+        String v = org.cerberus.core.mcpdelta.entity.Spec.secretName(r.s("Property")) && !r.s("Value").isEmpty() ? "*** (hidden: a secret by its name)"
+                : org.cerberus.core.mcpdelta.entity.Spec.secretValue(r.s("Value")) ? "*** (hidden: a credential)" : r.s("Value");
+        String value = whole ? v.replace("\n", "\n    ") : Text.truncate(Text.oneLine(v), 40);
+        String rc = isBad(r.s("RC")) ? " (" + r.s("RC") + ": " + (whole ? Text.oneLine(r.s("RMessage")) : Text.truncate(Text.oneLine(r.s("RMessage")), 80)) + ")" : "";
+        return whole ? "  " + r.s("Property") + (r.i("Index") > 1 ? "[" + r.s("Index") + "]" : "") + " = " + value + rc : r.s("Property") + "=" + value + rc;
+    }
+
+    private String render(Connection c, long id, boolean full, int room) throws SQLException {
         Row e = Db.one(c, "SELECT * FROM testcaseexecution WHERE ID=?", id);
         if (e == null) {
             return "!! execution " + id + " does not exist";
@@ -79,7 +151,7 @@ public final class ExecutionReader {
                 .append(" · ").append((e.s("robot") + " " + e.s("Browser")).isBlank() ? "" : (e.s("robot") + " " + e.s("Browser")).trim() + " · ")
                 .append(time(e.s("Start"))).append(" · ").append(duration(e)).append(" · tag ").append(e.s("Tag")).append('\n');
         if (!e.s("ControlMessage").isBlank()) {
-            sb.append(Text.truncate(Text.oneLine(e.s("ControlMessage")), 220)).append('\n');
+            sb.append(full ? Text.oneLine(e.s("ControlMessage")) : Text.truncate(Text.oneLine(e.s("ControlMessage")), 220)).append('\n');
         }
         Details d = details(c, id);
         for (Row s : d.steps) {
@@ -89,17 +161,17 @@ public final class ExecutionReader {
             sb.append("step ").append(s.s("Sort")).append(s.i("index") > 1 ? "." + s.s("index") : "").append(": ")
                     .append(Text.oneLine(s.s("Description"))).append("  ").append(failing && "OK".equals(s.s("ReturnCode")) ? worst(d, stepKey) : s.s("ReturnCode"));
             if (failing && !s.s("ReturnMessage").isBlank() && !s.s("ReturnMessage").equals(e.s("ControlMessage"))) {
-                sb.append(" — ").append(Text.truncate(Text.oneLine(s.s("ReturnMessage")), 120));
+                sb.append(" — ").append(full ? Text.oneLine(s.s("ReturnMessage")) : Text.truncate(Text.oneLine(s.s("ReturnMessage")), 120));
             }
             sb.append('\n');
             if (!failing && !full) {
                 continue;
             }
             for (Row a : d.actions.getOrDefault(stepKey, List.of())) {
-                sb.append("  ").append(line(a, "Action")).append("  ").append(a.s("ReturnCode"));
+                sb.append("  ").append(line(a, "Action", full)).append("  ").append(a.s("ReturnCode"));
                 boolean bad = isBad(a.s("ReturnCode"));
                 if (bad || full) {
-                    message(sb, a.s("ReturnMessage"), bad);
+                    message(sb, a.s("ReturnMessage"), bad, full);
                 }
                 sb.append('\n');
                 if (bad) {
@@ -107,9 +179,9 @@ public final class ExecutionReader {
                 }
                 for (Row ct : d.controls.getOrDefault(stepKey + "/" + a.s("Sequence"), List.of())) {
                     boolean cbad = isBad(ct.s("ReturnCode"));
-                    sb.append("    ").append(line(ct, "Control")).append("  ").append(ct.s("ReturnCode"));
+                    sb.append("    ").append(line(ct, "Control", full)).append("  ").append(ct.s("ReturnCode"));
                     if (cbad || full) {
-                        message(sb, ct.s("ReturnMessage"), cbad);
+                        message(sb, ct.s("ReturnMessage"), cbad, full);
                     }
                     sb.append('\n');
                     if (cbad) {
@@ -118,22 +190,46 @@ public final class ExecutionReader {
                 }
             }
         }
-        if (!d.data.isEmpty()) {
-            sb.append("properties: ").append(d.data.stream().map(r -> r.s("Property") + "=" + Text.truncate(Text.oneLine(r.s("Value")), 40)
-                    + (isBad(r.s("RC")) ? " (" + r.s("RC") + ": " + Text.truncate(Text.oneLine(r.s("RMessage")), 80) + ")" : ""))
-                    .collect(Collectors.joining(", "))).append('\n');
-        }
-        List<String> files = new ArrayList<>();
-        for (Row f : d.files) {
-            String desc = f.s("FileDesc");
-            if (full || desc.toLowerCase(Locale.ROOT).contains("screenshot") || desc.toLowerCase(Locale.ROOT).contains("page source")) {
-                files.add(desc + " " + mediaPath(f.s("Filename")));
+        if (!d.data.isEmpty() && !full) {
+            boolean cut = d.data.stream().anyMatch(r -> Text.oneLine(r.s("Value")).length() > 40 || Text.oneLine(r.s("RMessage")).length() > 80);
+            sb.append("properties: ").append(d.data.stream().map(r -> propLine(r, false)).collect(Collectors.joining(", "))).append('\n');
+            if (cut) {
+                sb.append("(values cut at 40 characters: read \"run:").append(id).append(" props=<name>,<name>\" for some in full, or full:true for all)\n");
+            }
+        } else if (!d.data.isEmpty()) {
+            sb.append("properties:\n");
+            List<String> left = new ArrayList<>();
+            for (Row r : d.data) {
+                String l = propLine(r, true);
+                if (sb.length() + l.length() > room) {
+                    left.add(r.s("Property"));
+                } else {
+                    sb.append(l).append('\n');
+                }
+            }
+            if (!left.isEmpty()) {
+                sb.append("  … ").append(left.size()).append(" more beyond the reading budget: read \"run:").append(id).append(" props=")
+                        .append(String.join(",", left.stream().limit(30).toList())).append("\"").append(left.size() > 30 ? " (and the rest)" : "")
+                        .append(" or raise budget\n");
             }
         }
-        if (!files.isEmpty()) {
-            sb.append("files: ").append(String.join(" · ", files)).append('\n');
+        // Every file is named with its id: read file:<id> (text, the page source raw or as an outline, an image attached).
+        List<String> files = new ArrayList<>();
+        int hidden = 0;
+        for (Row f : d.files) {
+            String desc = f.s("FileDesc");
+            String low = desc.toLowerCase(Locale.ROOT);
+            if (full || low.contains("screenshot") && !low.contains("desktop") || low.contains("page source") || low.contains("log")) {
+                files.add("file:" + f.s("ID") + " " + desc + (f.s("Level").isEmpty() ? "" : " (" + f.s("Level") + ")"));
+            } else {
+                hidden++;
+            }
         }
-        return sb.toString();
+        if (!files.isEmpty() || hidden > 0) {
+            sb.append("files: ").append(String.join(" · ", files)).append(hidden > 0 ? (files.isEmpty() ? "" : " · ") + hidden + " more (full:true lists them)" : "")
+                    .append("\n(read file:<id> — a text file or log, a page source as outline or raw, a screenshot as an image)\n");
+        }
+        return masked(sb.toString(), d.data);
     }
 
     /** Why an execution failed: a cause key shared by identical failures, the text, and where it sits. */
@@ -186,10 +282,10 @@ public final class ExecutionReader {
                 if (h.length() > 0) {
                     sb.append(" ").append(h.toString().trim().replace("\n", " "));
                 }
-                return sb.toString();
+                return masked(sb.toString(), d.data);
             }
         }
-        return Text.truncate(Text.oneLine(e.s("ControlMessage")), 200);
+        return masked(Text.truncate(Text.oneLine(e.s("ControlMessage")), 200), d.data);
     }
 
     /** Executions of a tag, with the queue state: what a campaign or a run produced. */
@@ -202,17 +298,77 @@ public final class ExecutionReader {
             List<Row> queue = Db.query(c, "SELECT State, COUNT(*) n FROM testcaseexecutionqueue q WHERE Tag=? AND q.ID=(SELECT MAX(q2.ID)"
                     + " FROM testcaseexecutionqueue q2 WHERE q2.Tag=q.Tag AND q2.Test=q.Test AND q2.TestCase=q.TestCase AND q2.Country=q.Country"
                     + " AND q2.Environment=q.Environment) GROUP BY State", tag);
+            // A queue entry in ERROR whose execution did start is not a failure to run: the queue stops waiting for the
+            // engine after cerberus_queueexecution_timeout (10 min by default) while the execution goes on. It is
+            // followed by its execution; only an entry whose execution never ran a step is an error of the queue.
             List<Row> queueErrors = Db.query(c, "SELECT q.ID, q.Test, q.TestCase, q.Comment FROM testcaseexecutionqueue q WHERE q.Tag=? AND q.State='ERROR'"
-                    + " AND q.ID=(SELECT MAX(q2.ID) FROM testcaseexecutionqueue q2 WHERE q2.Tag=q.Tag AND q2.Test=q.Test AND q2.TestCase=q.TestCase"
-                    + " AND q2.Country=q.Country AND q2.Environment=q.Environment) LIMIT 10", tag);
+                    + " AND NOT " + STARTED + " AND q.ID=(SELECT MAX(q2.ID) FROM testcaseexecutionqueue q2 WHERE q2.Tag=q.Tag AND q2.Test=q.Test"
+                    + " AND q2.TestCase=q.TestCase AND q2.Country=q.Country AND q2.Environment=q.Environment) LIMIT 10", tag);
+            List<Row> detached = Db.query(c, "SELECT q.ExeID FROM testcaseexecutionqueue q WHERE q.Tag=? AND q.State='ERROR' AND " + STARTED, tag);
             // An execution row left in PE by an engine error, whose queue entry failed, is not running.
             exes.removeIf(r -> "PE".equals(r.s("ControlStatus")) && queueErrors.stream().anyMatch(
                     q -> q.s("Test").equals(r.s("Test")) && q.s("TestCase").equals(r.s("TestCase"))));
             if (exes.isEmpty() && queue.isEmpty()) {
                 return "!! tag " + tag + " has no execution and nothing in the queue";
             }
-            return summarize(c, tag, exes, queue, queueErrors, full);
+            String summary = summarize(c, tag, exes, queue, queueErrors, full);
+            if (!detached.isEmpty()) {
+                summary += "note: the Cerberus queue stopped waiting for " + detached.stream().map(r -> "#" + r.s("ExeID")).collect(Collectors.joining(", "))
+                        + " after its timeout (parameter cerberus_queueexecution_timeout, 10 min by default) and marks it ERROR, but the"
+                        + " execution goes on: its own status is the one shown here\n";
+            }
+            return summary;
         });
+    }
+
+    /** SQL, for a queue entry q: its execution ran at least one step (the engine took it, whatever the queue says since). */
+    public static final String STARTED = "EXISTS (SELECT 1 FROM testcasestepexecution s WHERE s.ID=q.ExeID AND q.ExeID>0)";
+
+    /**
+     * SQL, for the latest queue entry q of a testcase in a tag: nothing more will happen to it. An ERROR entry whose
+     * execution started is finished when its execution is (or when the execution has shown no activity for 30 minutes:
+     * an engine that died mid-run leaves it PE forever).
+     */
+    public static final String FINISHED = "(q.State IN ('DONE','CANCELLED') OR q.State='ERROR' AND (NOT " + STARTED
+            + " OR (SELECT e.ControlStatus FROM testcaseexecution e WHERE e.ID=q.ExeID)<>'PE'"
+            + " OR (SELECT GREATEST(e.Start, COALESCE(MAX(a.Start), e.Start)) FROM testcaseexecution e LEFT JOIN testcasestepactionexecution a"
+            + " ON a.ID=e.ID WHERE e.ID=q.ExeID GROUP BY e.ID, e.Start) < NOW() - INTERVAL 30 MINUTE))";
+
+    /**
+     * Where the executions of a tag still running are: the step under way, how long it has run, and how long the same
+     * testcase usually takes — so a long run is followed knowingly, not by blind waiting.
+     */
+    public String progress(String tag) {
+        return ctx.db.read(c -> {
+            StringBuilder sb = new StringBuilder();
+            for (Row e : Db.query(c, "SELECT e.ID, e.Test, e.TestCase, e.Environment, e.Country, e.Start FROM testcaseexecution e"
+                    + " WHERE e.Tag=? AND e.ControlStatus='PE' ORDER BY e.ID LIMIT 10", tag)) {
+                Row step = Db.one(c, "SELECT Sort, `index`, Description FROM testcasestepexecution WHERE ID=? ORDER BY Start DESC, Sort DESC LIMIT 1", e.l("ID"));
+                Row total = Db.one(c, "SELECT COUNT(*) n FROM testcasestep WHERE Test=? AND TestCase=?", e.s("Test"), e.s("TestCase"));
+                Row usual = Db.one(c, "SELECT AVG(TIMESTAMPDIFF(SECOND, Start, End)) s FROM (SELECT Start, End FROM testcaseexecution"
+                        + " WHERE Test=? AND TestCase=? AND Environment=? AND Country=? AND ControlStatus='OK' AND End>Start ORDER BY ID DESC LIMIT 3) x",
+                        e.s("Test"), e.s("TestCase"), e.s("Environment"), e.s("Country"));
+                Row ran = Db.one(c, "SELECT TIMESTAMPDIFF(SECOND, Start, NOW()) s FROM testcaseexecution WHERE ID=?", e.l("ID"));
+                sb.append("  #").append(e.s("ID")).append(' ').append(e.s("Test")).append('/').append(e.s("TestCase")).append(" · ");
+                if (step == null) {
+                    sb.append("starting");
+                } else {
+                    sb.append("step ").append(step.s("Sort")).append(step.i("index") > 1 ? "." + step.s("index") : "")
+                            .append(total == null || total.i("n") == 0 ? "" : "/" + total.s("n")).append(' ')
+                            .append(Text.truncate(Text.oneLine(step.s("Description")), 70));
+                }
+                sb.append(" · ").append(seconds(ran == null ? 0 : ran.l("s"))).append(" so far");
+                if (usual != null && !usual.s("s").isEmpty()) {
+                    sb.append(" · usually ").append(seconds((long) Double.parseDouble(usual.s("s")))).append(" (last OK runs)");
+                }
+                sb.append('\n');
+            }
+            return sb.toString();
+        });
+    }
+
+    private static String seconds(long s) {
+        return s < 60 ? s + "s" : s / 60 + "m" + (s % 60 < 10 ? "0" : "") + s % 60 + "s";
     }
 
     public String summarize(Connection c, String tag, List<Row> exes, List<Row> queue, List<Row> queueErrors, boolean full) throws SQLException {
@@ -357,7 +513,7 @@ public final class ExecutionReader {
             controls.computeIfAbsent(ct.s("Step") + "/" + ct.s("index") + "/" + ct.s("Sequence"), k -> new ArrayList<>()).add(ct);
         }
         List<Row> data = Db.query(c, "SELECT Property, `Index`, Value, RC, RMessage FROM testcaseexecutiondata WHERE ID=? ORDER BY Property, `Index`", id);
-        List<Row> files = Db.query(c, "SELECT Level, FileDesc, Filename, FileType FROM testcaseexecutionfile WHERE ExeID=? ORDER BY ID", id);
+        List<Row> files = Db.query(c, "SELECT ID, Level, FileDesc, Filename, FileType FROM testcaseexecutionfile WHERE ExeID=? ORDER BY ID", id);
         return new Details(steps, actions, controls, data, files);
     }
 
@@ -382,21 +538,25 @@ public final class ExecutionReader {
     }
 
     private static String line(Row r, String nameColumn) {
+        return line(r, nameColumn, false);
+    }
+
+    private static String line(Row r, String nameColumn, boolean full) {
         StringBuilder sb = new StringBuilder(r.s(nameColumn));
         List<String> values = new ArrayList<>(List.of(r.s("Value1"), r.s("Value2"), r.s("Value3")));
         while (!values.isEmpty() && values.get(values.size() - 1).isEmpty()) {
             values.remove(values.size() - 1);
         }
         for (String v : values) {
-            sb.append(' ').append(Text.quote(Text.truncate(v, 80)));
+            sb.append(' ').append(Text.quote(full ? v : Text.truncate(v, 80)));
         }
         return sb.toString();
     }
 
-    private static void message(StringBuilder sb, String message, boolean bad) {
+    private static void message(StringBuilder sb, String message, boolean bad, boolean full) {
         String m = Text.oneLine(message);
         if (!m.isEmpty()) {
-            sb.append(" — ").append(Text.truncate(m, bad ? 220 : 90));
+            sb.append(" — ").append(full ? m : Text.truncate(m, bad ? 220 : 90));
         }
     }
 
@@ -465,11 +625,6 @@ public final class ExecutionReader {
         } catch (IOException e) {
             return null;
         }
-    }
-
-    private String mediaPath(String filename) {
-        Path p = Path.of(ctx.config.mediaDir, filename);
-        return Files.exists(p) ? p.toString() : filename;
     }
 
     static boolean isBad(String rc) {

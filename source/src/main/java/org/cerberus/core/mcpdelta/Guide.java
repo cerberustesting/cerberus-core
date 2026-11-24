@@ -54,7 +54,7 @@ public final class Guide {
             - read "live:<url>" (several at once) to see a page as the robot's browser renders it — visible elements by region, \
             closed menus, the cookie banner, ready selectors — before writing tests for it.
             - read: refs like "Folder/Testcase", "Folder", "app:X", "run:<id>", "tag:<tag>", "page:<id>" (what the robot saw), \
-            "executions status=FA env=QA", "file:<id>", "library", "targets", "catalog", "catalog:<name>", "catalog:variables", \
+            "executions status=FA env=QA", "run:<id> props=a,b", "file:<id>" (logs, page source, screenshots), "library", "targets", "catalog", "catalog:<name>", "catalog:variables", \
             "journal", "guide". Several refs at once.
             - find: where a value is used, across a scope.
             - write: docs (whole testcases, new or replaced), edits [{ref, old, new}] on the document as read \
@@ -114,8 +114,22 @@ public final class Guide {
               Everything in one call is one transaction: all of it applies, or none of it.
 
             RUN
-              refs = testcases or scopes; country, env, robot (see read targets). One call waits up to 45 s, then
-              reports what is finished; run {tag:"<tag>"} waits for the rest.
+              refs = testcases or scopes; country, env, robot (see read targets); tag = your own name for the run
+              (default delta-<date>). One call waits up to 45 s, then reports what is finished and where each running
+              execution is (step, time so far, usual duration); run {tag:"<tag>"} waits for the rest. An execution
+              longer than Cerberus' queue timeout (10 min) is followed to its end: its own status is the one reported.
+              No call stays without answer: past about 50 s it answers with what it has done (applied dN, queued under
+              tag X) and goes on on the server — do not send it again.
+
+            EXECUTIONS AND FILES
+              run:<id>              the execution: failing lines, real values, hints; values cut at 40 characters
+              run:<id> props=a,b    those properties whole;  full:true  every line, message and value whole
+              file:<id>             a file of the run (ids listed by run:<id>): a log or text, a page source as an
+                                    outline, a screenshot attached as an image
+              file:<id> raw [from=N]  the file as stored, from character N;  file:<id> <text>  lines containing it
+              Secrets stay hidden (***): Cerberus' own, values of properties named like one (password, token, key…),
+              datalib entries that are encrypted or named like a secret, service headers carrying a credential.
+              Writing *** back keeps the stored value.
               A testcase that passed in this session on the same target and has not changed since (library steps
               included) is listed as already OK instead of being run again; force:true runs everything.
 

@@ -45,10 +45,10 @@ public final class ReadTool implements Tool {
     public String description() {
         return "Read Cerberus as compact text, several refs per call. \"live:<url>\" = a page as the robot's browser shows it (visible elements, "
                 + "regions, closed menus, selectors), no testcase needed. \"Folder/Testcase\" = the testcase document (what write accepts back); "
-                + "\"Folder\", \"Folder/PREFIX-*\", \"app:X\", \"label:X\", \"*\" = listings with last run; \"run:<id>\" = an execution analysed; "
+                + "\"Folder\", \"Folder/PREFIX-*\", \"app:X\", \"label:X\", \"*\" = listings with last run; \"run:<id>\" = an execution analysed (\"run:<id> props=a,b\" = those values whole); "
                 + "\"tag:<tag>\" = all executions of a tag; \"runs:Folder/Testcase\" = history; \"page:<id>\" = outline of the page the robot saved "
                 + "(its elements, ids, texts); \"targets\" = valid country/env/robot; "
-                + "\"catalog\", \"catalog:<action|control>\", \"catalog:variables\" = what exists; \"executions status=FA env=QA\"; \"file:<id>\"; "
+                + "\"catalog\", \"catalog:<action|control>\", \"catalog:variables\" = what exists; \"executions status=FA env=QA\"; \"file:<id>\" = a file of a run (log, page source, screenshot as an image; \"file:<id> raw from=N\" as stored); "
                 + "\"library\" = library steps and duplicates; objects as documents: \"application:X\", \"service:X\", \"campaign:X\", \"robot:X\", "
                 + "\"environment:SYS/FR/QA\", \"folder:X\", \"invariant:ID\", \"labels:SYS\", \"datalib:X\", \"context:login\", and their plurals "
                 + "(\"robots\", \"applications:DEFAULT\"); \"journal\"; \"version\"; \"guide\" = full syntax.";

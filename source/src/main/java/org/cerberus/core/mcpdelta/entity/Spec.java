@@ -90,6 +90,30 @@ public final class Spec {
             this.values = invariant;
             return this;
         }
+
+        /** Shown as *** when the row holds a secret (and *** written back keeps it), like a SECRET field. */
+        public java.util.function.Predicate<org.cerberus.core.mcpdelta.db.Db.Row> hiddenWhen;
+
+        public Field hiddenWhen(java.util.function.Predicate<org.cerberus.core.mcpdelta.db.Db.Row> secret) {
+            this.hiddenWhen = secret;
+            return this;
+        }
+    }
+
+    private static final java.util.regex.Pattern SECRET_NAME = java.util.regex.Pattern.compile(
+            "(?i)(pass(word|wd|phrase)?|pwd|secret|token|api[-_ ]?key|private[-_ ]?key|credential|authorization|bearer|cookie"
+                    + "|session[-_ ]?id|otp|cvv|cvc)");
+    private static final java.util.regex.Pattern SECRET_VALUE = java.util.regex.Pattern.compile(
+            "(?s)^\\s*((Bearer|Basic)\\s+\\S{8,}|eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\..*|-----BEGIN [A-Z ]*PRIVATE KEY-----.*)");
+
+    /** A name that says its value is a secret: password, token, api key, client secret, authorization... */
+    public static boolean secretName(String name) {
+        return name != null && SECRET_NAME.matcher(name).find();
+    }
+
+    /** A value that is a secret whatever its name: a bearer or basic credential, a JWT, a private key. */
+    public static boolean secretValue(String value) {
+        return value != null && SECRET_VALUE.matcher(value).matches();
     }
 
     public static Field text(String attr, String column, String def) {

@@ -157,6 +157,7 @@ public final class UndoService {
             d.undoneBy = u.id;
             ctx.journal.save(u);
             ctx.journal.save(d);
+            org.cerberus.core.mcpdelta.util.CallContext.progress(deltaId + " undone as " + u.id);
             return "undone " + deltaId + " as " + u.id + " (undo " + u.id + " to redo)\n" + diff.toString().stripTrailing();
         });
     }

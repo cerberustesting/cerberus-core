@@ -316,7 +316,9 @@ public final class RunService {
      * a cut call loses its answer. What is finished is reported; the rest is one more call away.
      */
     private String waitFor(String runTag, int waitSeconds, String header) {
-        int wait = Math.max(0, Math.min(ctx.config.maxWaitSeconds, waitSeconds));
+        // Within what is left of the call's own budget too: a write that already took time leaves less to wait.
+        long left = org.cerberus.core.mcpdelta.util.CallContext.remainingMs() / 1000 - 8;
+        int wait = (int) Math.max(0, Math.min(Math.min(ctx.config.maxWaitSeconds, waitSeconds), left));
         long deadline = System.currentTimeMillis() + wait * 1000L;
         boolean finished;
         StringBuilder notes = new StringBuilder();
@@ -338,12 +340,12 @@ public final class RunService {
             return header + summary.stripTrailing();
         }
         int[] progress = ctx.db.read(c -> {
-            Row q = Db.one(c, "SELECT COUNT(*) total, SUM(State IN ('DONE','ERROR','CANCELLED')) finished FROM testcaseexecutionqueue q WHERE Tag=?"
+            Row q = Db.one(c, "SELECT COUNT(*) total, SUM(" + ExecutionReader.FINISHED + ") finished FROM testcaseexecutionqueue q WHERE Tag=?"
                     + " AND q.ID=(SELECT MAX(q2.ID) FROM testcaseexecutionqueue q2 WHERE q2.Tag=q.Tag AND q2.Test=q.Test AND q2.TestCase=q.TestCase"
                     + " AND q2.Country=q.Country AND q2.Environment=q.Environment)", runTag);
             return new int[]{q == null ? 0 : q.i("finished"), q == null ? 0 : q.i("total")};
         });
-        return header + summary.stripTrailing() + "\nstill running (" + progress[0] + "/" + progress[1]
+        return header + summary.stripTrailing() + "\n" + reader.progress(runTag) + "still running (" + progress[0] + "/" + progress[1]
                 + " done) — call run {tag:\"" + runTag + "\"} to wait for the rest";
     }
 
@@ -505,6 +507,7 @@ public final class RunService {
         }
         org.cerberus.core.mcpdelta.cerberus.CerberusGateway.Queued q = ctx.gateway.enqueue(
                 new org.cerberus.core.mcpdelta.cerberus.CerberusGateway.Order(testcases, countries, envs, robots, tag, opts, campaign));
+        org.cerberus.core.mcpdelta.util.CallContext.progress("queued " + q.count() + " execution(s) under tag " + q.tag());
         String country = String.join(",", countries);
         String env = String.join(",", envs);
         String robot = String.join(",", robots.stream().filter(r -> !Text.isBlank(r)).toList());
@@ -521,7 +524,7 @@ public final class RunService {
         // (browser, device) cannot be started — a saturated grid, a device not ready. Neither says anything about the test.
         List<Row> errors = ctx.db.read(c -> Db.query(c, "SELECT q.ID, q.Test, q.TestCase, q.Country, q.Environment, q.Robot, q.Comment"
                 + " FROM testcaseexecutionqueue q LEFT JOIN testcaseexecution e ON e.ID=q.ExeID WHERE q.Tag=?"
-                + " AND (q.State='ERROR' AND q.Comment LIKE 'Error occured when calling the service%'"
+                + " AND (q.State='ERROR' AND q.Comment LIKE 'Error occured when calling the service%' AND NOT " + ExecutionReader.STARTED
                 + " OR q.State='DONE' AND e.ControlStatus='FA' AND NOT EXISTS (SELECT 1 FROM testcasestepactionexecution a WHERE a.ID=e.ID)"
                 + " AND (e.ControlMessage LIKE '%Could not start Robot%' OR e.ControlMessage LIKE '%session not created%'"
                 + " OR e.ControlMessage LIKE '%SessionNotCreated%'))", tag));
@@ -546,7 +549,7 @@ public final class RunService {
 
     private static boolean done(Connection c, String tag) throws SQLException {
         // Only the latest queue entry of each testcase counts: an entry retried after an engine error is superseded.
-        Row q = Db.one(c, "SELECT COUNT(*) total, SUM(State IN ('DONE','ERROR','CANCELLED')) finished FROM testcaseexecutionqueue q WHERE Tag=?"
+        Row q = Db.one(c, "SELECT COUNT(*) total, SUM(" + ExecutionReader.FINISHED + ") finished FROM testcaseexecutionqueue q WHERE Tag=?"
                 + " AND q.ID=(SELECT MAX(q2.ID) FROM testcaseexecutionqueue q2 WHERE q2.Tag=q.Tag AND q2.Test=q.Test AND q2.TestCase=q.TestCase"
                 + " AND q2.Country=q.Country AND q2.Environment=q.Environment)", tag);
         if (q == null || q.i("total") == 0) {

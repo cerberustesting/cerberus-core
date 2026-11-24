@@ -133,7 +133,7 @@ public final class ReadService {
             return journal(lower.startsWith("delta:") ? ref.substring(6).trim() : null);
         }
         if (lower.startsWith("run:") || lower.startsWith("exe:")) {
-            return executions.execution(ref.substring(4).trim(), full);
+            return executions.execution(ref.substring(4).trim(), full, room);
         }
         if (lower.startsWith("tag:")) {
             return executions.tag(ref.substring(4).trim(), full);
@@ -291,7 +291,7 @@ public final class ReadService {
                 return specs("condition", cat.conditionSpecs(), cat.conditions("ACTION"));
             }
             case "properties" -> {
-                return specs("property type", cat.propertySpecs(), cat.invariant("PROPERTYTYPE"));
+                return specs("property type", cat.propertySpecs(), cat.propertyTypes());
             }
             case "labels" -> {
                 return cat.labels().stream().map(l -> l.label() + " (" + l.type() + (l.system().isEmpty() ? "" : ", " + l.system()) + ")")

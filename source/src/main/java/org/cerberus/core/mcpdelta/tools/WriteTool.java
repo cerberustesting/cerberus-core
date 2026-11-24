@@ -77,7 +77,7 @@ public final class WriteTool implements Tool {
         props.put("intent", Map.of("type", "string", "description", "Why, in a few words (kept in the journal)."));
         props.put("run", Map.of("type", "object", "description", "After applying, run on a robot (same fields as the run tool; refs default to the testcases written).",
                 "properties", Map.of("refs", Map.of("type", "array", "items", Map.of("type", "string")), "country", Map.of("type", "string"),
-                        "env", Map.of("type", "string"), "robot", Map.of("type", "string"))));
+                        "env", Map.of("type", "string"), "robot", Map.of("type", "string"), "tag", Map.of("type", "string"))));
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
         schema.put("properties", props);
@@ -138,7 +138,7 @@ public final class WriteTool implements Tool {
         JsonNode r = run.isObject() ? run : com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
         try {
             return answer + "\n\n" + runs.run(refs, Args.str(r, "country", null), Args.str(r, "env", Args.str(r, "environment", null)),
-                    Args.str(r, "robot", null), Args.integer(r, "wait", 45), null, Args.bool(r, "force", false));
+                    Args.str(r, "robot", null), Args.integer(r, "wait", 45), Args.str(r, "tag", null), Args.bool(r, "force", false));
         } catch (ToolError e) {
             return answer + "\n\nrun refused (the write is applied): " + e.getMessage();
         }

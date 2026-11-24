@@ -173,7 +173,7 @@ public final class ObjStore {
                 d.title = a.root.s(a.spec.title);
             }
             for (Field f : a.spec.fields) {
-                String v = display(f, a.root.get(f.column), labels);
+                String v = hidden(f, a.root) ? "***" : display(f, a.root.get(f.column), labels);
                 if (show(f, a.root.get(f.column), v)) {
                     d.attrs.put(f.attr, v);
                 }
@@ -187,7 +187,7 @@ public final class ObjStore {
                     l.keys.add(display(k, r.get(k.column), labels));
                 }
                 for (Field f : ch.fields) {
-                    String v = display(f, r.get(f.column), labels);
+                    String v = hidden(f, r) ? "***" : display(f, r.get(f.column), labels);
                     if (show(f, r.get(f.column), v)) {
                         l.attrs.put(f.attr, v);
                     }
@@ -199,6 +199,12 @@ public final class ObjStore {
             }
         }
         return d;
+    }
+
+    /** A value that holds a secret: never written into a document, kept as it is when *** is written back. */
+    static boolean hidden(Field f, Row r) {
+        String raw = r == null ? null : r.get(f.column);
+        return f.hiddenWhen != null && raw != null && !raw.isEmpty() && f.hiddenWhen.test(r);
     }
 
     private static boolean show(Field f, String raw, String display) {
@@ -341,7 +347,7 @@ public final class ObjStore {
                     if (v == null) {
                         // The line is the whole child: an attribute left out takes its default, except a secret,
                         // which stays as it is unless written.
-                        if (f.type == Spec.Type.SECRET) {
+                        if (f.type == Spec.Type.SECRET || hidden(f, base0)) {
                             continue;
                         }
                         if (base0 != null && display(f, base0.get(f.column), labels).isEmpty()
@@ -391,6 +397,16 @@ public final class ObjStore {
     private static void set(Row r, Field f, String value, Row base, Labels labels, Catalog catalog, List<Diagnostic> diags,
                             String where, int line, String system) {
         String v = Text.nz(value);
+        if (f.hiddenWhen != null && v.equals("***")) {
+            // A hidden secret written back as read: it stays exactly as stored.
+            if (base != null && hidden(f, base)) {
+                r.put(f.column, base.get(f.column));
+            } else {
+                diags.add(Diagnostic.error(where, line, f.attr + " is written as *** only to keep a stored secret, and there is none here",
+                        "write the value"));
+            }
+            return;
+        }
         if (base != null && base.containsKey(f.column) && display(f, base.get(f.column), labels).equals(v)) {
             // Writing back what was read keeps the stored form exactly (a legacy "DEFAULT" stays, not ["DEFAULT"]).
             r.put(f.column, base.get(f.column));

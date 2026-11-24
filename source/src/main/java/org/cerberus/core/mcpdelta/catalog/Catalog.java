@@ -183,6 +183,11 @@ public final class Catalog {
         return usable(controlSpecs.keySet(), invariant("CONTROL"));
     }
 
+    /** Property types the engine computes (PropertyService), whatever the instance's PROPERTYTYPE list still offers. */
+    public Set<String> propertyTypes() {
+        return usable(propertySpecs.keySet(), invariant("PROPERTYTYPE"));
+    }
+
     private static Set<String> usable(Set<String> implemented, List<String> offered) {
         Set<String> s = new LinkedHashSet<>(implemented.isEmpty() ? offered : implemented);
         s.remove("Unknown");

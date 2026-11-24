@@ -411,6 +411,7 @@ public final class WriteService {
             ctx.journal.save(d);
             c.commit();
             out.committed = true;
+            org.cerberus.core.mcpdelta.util.CallContext.progress("write applied as " + d.id);
             out.deltaId = d.id;
             if (!objects.targets.isEmpty()) {
                 ctx.catalog.invalidate();

@@ -226,6 +226,11 @@ public final class DebugService {
                         .append("\", do:\"retry\"} re-runs it as now stored; or do:\"next\" to go on\n");
             }
         }
+        // The values of secret properties never leave in the messages that repeat them.
+        List<Row> data = ctx.db.read(c -> Db.query(c, "SELECT Property, Value FROM testcaseexecutiondata WHERE ID=?", s.exeId));
+        String text = org.cerberus.core.mcpdelta.read.ExecutionReader.masked(sb.toString(), data);
+        sb.setLength(0);
+        sb.append(text);
         if (withPage && !finished(status)) {
             String live = livePage(s.exeId);
             if (live != null) {

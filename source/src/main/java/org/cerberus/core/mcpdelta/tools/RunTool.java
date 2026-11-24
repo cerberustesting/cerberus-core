@@ -44,8 +44,8 @@ public final class RunTool implements Tool {
         return "Run testcases on a robot and wait for the verdicts. refs = testcases, scopes, or one campaign (\"campaign:NAME\"). "
                 + "country/env/robot may be lists; they are checked (see read targets), and one left out is chosen only when a single value "
                 + "is valid. Failures come grouped by cause, with the failing line, the real values, the message and the closest elements "
-                + "found in the page the robot saved. A call waits at most 45 s; run {tag} waits for the rest; action cancel|pause|resume "
-                + "acts on a tag. A testcase that already passed in this session and has not changed since is not run again (force:true runs it). debug:true on one testcase starts Cerberus' debug mode (paused before each action): then "
+                + "found in the page the robot saved. A call waits at most 45 s, then says where each running execution is (step, time so far, "
+                + "usual duration); run {tag} waits for the rest; action cancel|pause|resume acts on a tag. A testcase that already passed in this session and has not changed since is not run again (force:true runs it). debug:true on one testcase starts Cerberus' debug mode (paused before each action): then "
                 + "run {debug:<session>, do:next|retry|stop|status, count} advances and shows what ran and the page now displayed.";
     }
 
@@ -58,7 +58,8 @@ public final class RunTool implements Tool {
         props.put("env", stringOrList);
         props.put("robot", stringOrList);
         props.put("wait", Map.of("type", "integer", "description", "Seconds to wait, at most 45 per call (default 45, 0 = do not wait)."));
-        props.put("tag", Map.of("type", "string", "description", "Without refs: keep waiting for this run, or the tag to cancel/pause/resume."));
+        props.put("tag", Map.of("type", "string", "description", "With refs: the tag of the new run (your own naming convention; default "
+                + "delta-<date>). Without refs: keep waiting for this run, or the tag to cancel/pause/resume."));
         props.put("action", Map.of("type", "string", "enum", List.of("cancel", "pause", "resume")));
         props.put("options", Map.of("type", "object", "description", "screenshot, video, verbose, pageSource, robotLog, consoleLog (0/1/2), "
                 + "timeout, retries, priority, manualExecution, manualUrl, manualHost, manualContextRoot, manualLoginRelativeUrl, manualEnvData, executor."));

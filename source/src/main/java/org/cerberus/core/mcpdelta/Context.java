@@ -110,6 +110,7 @@ public final class Context {
             this.port = Integer.parseInt(env("DELTA_PORT", "8091"));
             this.maxAutoTestcases = Integer.parseInt(env("DELTA_MAX_AUTO", "25"));
             this.maxWaitSeconds = Integer.parseInt(env("DELTA_MAX_WAIT", "45"));
+            this.callBudgetSeconds = Integer.parseInt(env("DELTA_CALL_BUDGET", "50"));
             this.readBudget = Integer.parseInt(env("DELTA_READ_BUDGET", "6000"));
         }
 
@@ -132,6 +133,8 @@ public final class Context {
         public final int maxAutoTestcases;
         /** Longest a run call waits: MCP clients cut a call after about a minute. */
         public final int maxWaitSeconds;
+        /** Longest a call takes before it answers (what is not finished goes on and is said): clients cut a call after about a minute. */
+        public final int callBudgetSeconds;
         /** Default reading budget, in tokens (4 characters each). */
         public final int readBudget;
 

@@ -96,8 +96,8 @@ public final class Validator {
         Set<String> defined = new HashSet<>();
         for (TcDoc.Prop p : doc.props) {
             defined.add(p.name);
-            if (!catalog.invariant("PROPERTYTYPE").isEmpty() && !catalog.invariant("PROPERTYTYPE").contains(p.type)) {
-                error(p.line, "unknown property type '" + p.type + "'", suggest(p.type, catalog.invariant("PROPERTYTYPE")));
+            if (!catalog.propertyTypes().isEmpty() && !catalog.propertyTypes().contains(p.type)) {
+                error(p.line, "unknown property type '" + p.type + "'", suggest(p.type, catalog.propertyTypes()));
             }
             String nature = p.flags.get("nature");
             if (nature != null) {

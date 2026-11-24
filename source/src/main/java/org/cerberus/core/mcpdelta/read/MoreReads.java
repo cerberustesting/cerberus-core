@@ -57,35 +57,55 @@ final class MoreReads {
         this.ctx = ctx;
     }
 
-    /** "file:<id>" (a window of a text file, or the path of an image), "file:<id> <search>" (matching lines only). */
+    /**
+     * "file:&lt;id&gt;": a text file or log (a window of it), a page source as an outline, a screenshot attached as an image.
+     * "file:&lt;id&gt; raw [from=N]": the text as stored, from character N. "file:&lt;id&gt; &lt;search&gt;": the matching lines only.
+     */
     String file(String arg, int room) {
         String[] parts = arg.trim().split("\\s+", 2);
         long id;
         try {
             id = Long.parseLong(parts[0].replace("#", ""));
         } catch (NumberFormatException e) {
-            return "!! file:<file id> [text to search], ids are listed by read run:<id> full";
+            return "!! file:<file id> [raw [from=N] | text to search]; read run:<id> lists the files of a run with their ids";
         }
-        String search = parts.length > 1 ? parts[1] : null;
+        String rest = parts.length > 1 ? parts[1].trim() : "";
+        boolean raw = rest.equalsIgnoreCase("raw") || rest.toLowerCase(Locale.ROOT).startsWith("raw ");
+        int from = 0;
+        if (raw) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("from=(\\d+)").matcher(rest);
+            from = m.find() ? Integer.parseInt(m.group(1)) : 0;
+        }
+        String search = raw || rest.isEmpty() ? null : rest;
+        int start = from;
         return ctx.db.read(c -> {
             Row f = Db.one(c, "SELECT ID, ExeID, Level, FileDesc, Filename, FileType FROM testcaseexecutionfile WHERE ID=?", id);
             if (f == null) {
                 return "!! no execution file " + id;
             }
-            return render(f, search, room);
+            return render(f, search, raw, start, room);
         });
     }
 
-    private String render(Row f, String search, int room) {
+    private static final List<String> IMAGES = List.of("PNG", "JPG", "JPEG", "GIF", "WEBP");
+
+    private String render(Row f, String search, boolean raw, int from, int room) {
         Path p = Path.of(ctx.config.mediaDir, f.s("Filename"));
-        String head = "file " + f.s("ID") + " · #" + f.s("ExeID") + " · " + f.s("FileDesc") + " · " + p;
+        if (!Files.exists(p) && Path.of(f.s("Filename")).isAbsolute()) {
+            p = Path.of(f.s("Filename"));
+        }
+        String head = "file " + f.s("ID") + " · #" + f.s("ExeID") + " · " + f.s("FileDesc") + (f.s("Level").isEmpty() ? "" : " · " + f.s("Level"));
         try {
             if (!Files.exists(p)) {
-                return head + "\n!! not found on disk";
+                return head + "\n!! not found on disk (" + p + ")";
             }
             String type = f.s("FileType").toUpperCase(Locale.ROOT);
-            if (List.of("PNG", "JPG", "JPEG", "MP4", "BIN", "PDF").contains(type)) {
-                return head + " · " + Files.size(p) + " bytes (binary: open the path to see it)";
+            String name = p.getFileName().toString().toLowerCase(Locale.ROOT);
+            if (IMAGES.contains(type) || name.matches(".*\\.(png|jpe?g|gif|webp)$")) {
+                return head + " · " + image(p);
+            }
+            if (List.of("MP4", "BIN", "PDF", "ZIP").contains(type) || name.matches(".*\\.(mp4|webm|pdf|zip|bin)$")) {
+                return head + " · " + Files.size(p) + " bytes, binary (not readable as text): " + p;
             }
             String text = Files.readString(p, StandardCharsets.UTF_8);
             if (search != null) {
@@ -100,15 +120,64 @@ final class MoreReads {
                 }
                 return n == 0 ? head + "\nno line contains " + Text.quote(search) : sb.toString();
             }
-            if ("HTML".equals(type) || f.s("FileDesc").toLowerCase(Locale.ROOT).contains("page source")) {
-                return head + "\n" + PageHints.outline(text, 150) + "(outline of the page; add a search text to see raw lines)";
+            boolean page = "HTML".equals(type) || f.s("FileDesc").toLowerCase(Locale.ROOT).contains("page source");
+            if (page && !raw) {
+                return head + "\n" + PageHints.outline(text, 150) + "(an outline of the page: file:" + f.s("ID") + " raw gives the HTML as saved,"
+                        + " file:" + f.s("ID") + " <text> the lines containing it)";
             }
-            String window = text.length() > room ? text.substring(0, room) : text;
-            return head + " · " + text.length() + " chars" + (text.length() > room ? " (first " + room + " shown; add a search text)" : "")
-                    + "\n" + window;
+            int start = Math.min(Math.max(0, from), text.length());
+            int end = Math.min(text.length(), start + Math.max(1000, room - head.length() - 200));
+            String window = text.substring(start, end);
+            String where = start == 0 && end == text.length() ? text.length() + " chars"
+                    : "chars " + start + "-" + end + " of " + text.length() + (end < text.length() ? " · next: file:" + f.s("ID") + " raw from=" + end : "");
+            return head + " · " + where + "\n" + window;
         } catch (java.io.IOException e) {
             return head + "\n!! cannot read: " + e.getMessage();
         }
+    }
+
+    /**
+     * Attaches a screenshot to the answer, as the model sees images. A large one is scaled down (1568 px wide at most,
+     * what a model looks at anyway) and sent as JPEG, so that an answer stays within what a client accepts.
+     */
+    private static String image(Path p) throws java.io.IOException {
+        byte[] bytes = Files.readAllBytes(p);
+        String mime = p.toString().toLowerCase(Locale.ROOT).matches(".*\\.jpe?g$") ? "image/jpeg" : "image/png";
+        String size = "";
+        try {
+            java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(bytes));
+            if (img != null) {
+                size = img.getWidth() + "×" + img.getHeight();
+                if (img.getWidth() > 1568 || bytes.length > 1_500_000) {
+                    int w = Math.min(1568, img.getWidth());
+                    int h = Math.max(1, img.getHeight() * w / img.getWidth());
+                    java.awt.image.BufferedImage small = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                    java.awt.Graphics2D g = small.createGraphics();
+                    g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    g.drawImage(img, 0, 0, w, h, null);
+                    g.dispose();
+                    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                    javax.imageio.ImageWriter writer = javax.imageio.ImageIO.getImageWritersByFormatName("jpeg").next();
+                    javax.imageio.ImageWriteParam param = writer.getDefaultWriteParam();
+                    param.setCompressionMode(javax.imageio.ImageWriteParam.MODE_EXPLICIT);
+                    param.setCompressionQuality(0.85f);
+                    try (javax.imageio.stream.ImageOutputStream ios = javax.imageio.ImageIO.createImageOutputStream(out)) {
+                        writer.setOutput(ios);
+                        writer.write(null, new javax.imageio.IIOImage(small, null, null), param);
+                    } finally {
+                        writer.dispose();
+                    }
+                    bytes = out.toByteArray();
+                    mime = "image/jpeg";
+                    size += " shown at " + w + "×" + h;
+                }
+            }
+        } catch (RuntimeException | LinkageError e) {
+            // no image toolkit on this server: the file is sent as stored
+        }
+        boolean attached = org.cerberus.core.mcpdelta.util.CallContext.attach(
+                new org.cerberus.core.mcpdelta.util.CallContext.Image(mime, java.util.Base64.getEncoder().encodeToString(bytes)));
+        return attached ? "image " + size + " attached" : Files.size(p) + " bytes, image not attached (at most 4 images per answer): " + p;
     }
 
     /** Executions by criteria: "executions status=FA env=QA folder=DemoShop testcase=DEMO-001 tag=x country=FR limit=30". */
