@@ -58,6 +58,32 @@ public final class Validator {
         return this;
     }
 
+    /** Services and data libraries that exist for this write (in the base, or created by it), lower-cased; null = unchecked. */
+    private java.util.Map<String, String> services;
+    private java.util.Map<String, String> datalibs;
+
+    public Validator objects(java.util.Collection<String> services, java.util.Collection<String> datalibs) {
+        this.services = lower(services);
+        this.datalibs = lower(datalibs);
+        return this;
+    }
+
+    private static java.util.Map<String, String> lower(java.util.Collection<String> names) {
+        if (names == null) {
+            return null;
+        }
+        java.util.Map<String, String> out = new java.util.LinkedHashMap<>();
+        for (String n : names) {
+            out.put(n.toLowerCase(java.util.Locale.ROOT), n);
+        }
+        return out;
+    }
+
+    /** Element prefixes the engine knows (Cerberus' Identifier); any other prefix makes the whole value an id. */
+    private static final Set<String> PREFIXES = Set.of("id", "xpath", "name", "class", "css", "link", "data-cerberus", "querySelector", "erratum",
+            "picture", "text", "coord", "offset", "title", "regexTitle", "url", "regexUrl", "label", "regexLabel", "value", "regexValue", "index",
+            "regexIndex");
+
     public Validator(Catalog catalog, List<Diagnostic> out, String where) {
         this.catalog = catalog;
         this.out = out;
@@ -98,6 +124,12 @@ public final class Validator {
             defined.add(p.name);
             if (!catalog.propertyTypes().isEmpty() && !catalog.propertyTypes().contains(p.type)) {
                 error(p.line, "unknown property type '" + p.type + "'", suggest(p.type, catalog.propertyTypes()));
+            }
+            if ("getFromDataLib".equals(p.type) && datalibs != null && !p.values.isEmpty()) {
+                String lib = p.values.get(0).trim();
+                if (!lib.isEmpty() && !lib.contains("%") && !datalibs.containsKey(lib.toLowerCase(java.util.Locale.ROOT))) {
+                    error(p.line, "data library '" + lib + "' does not exist", suggestOr(lib, datalibs.values(), "read datalibs to list them, or write a datalib document first"));
+                }
             }
             String nature = p.flags.get("nature");
             if (nature != null) {
@@ -158,8 +190,10 @@ public final class Validator {
         }
         for (String name : referenced) {
             if (!defined.contains(name)) {
+                List<String> near = Text.closest(name, defined, 1).stream().filter(d -> Text.levenshtein(d.toLowerCase(), name.toLowerCase()) <= 2).toList();
                 warning(0, "uses %property." + name + "% but this testcase defines no property '" + name + "'",
-                        "fine if it comes from a library step's caller or a datalib; otherwise add: prop " + name + " = text \"...\"");
+                        (near.isEmpty() ? "" : "did you mean %property." + near.get(0) + "%? ")
+                                + "fine if it comes from a library step's caller or a datalib; otherwise add: prop " + name + " = text \"...\"");
             }
         }
     }
@@ -225,7 +259,23 @@ public final class Validator {
             return;
         }
         Catalog.Spec spec = action ? catalog.actionSpec(it.name) : catalog.controlSpec(it.name);
+        if ("callService".equals(it.name) && services != null && !it.values.isEmpty()) {
+            String svc = it.values.get(0).trim();
+            if (!svc.isEmpty() && !svc.contains("%") && !services.containsKey(svc.toLowerCase(java.util.Locale.ROOT))) {
+                error(it.line, "service '" + svc + "' does not exist", suggestOr(svc, services.values(), "read services to list them, or write a service document first"));
+            }
+        }
         if (spec != null) {
+            for (int i = 1; i <= 2; i++) {
+                String param = i == 1 ? spec.p1() : spec.p2();
+                if (param != null && param.toLowerCase().matches(".*(element|locator).*") && !param.toLowerCase().contains("text")
+                        && i <= it.values.size()) {
+                    String problem = selectorProblem(it.values.get(i - 1));
+                    if (problem != null) {
+                        warning(it.line, it.name + " value " + i + ": " + problem, null);
+                    }
+                }
+            }
             for (int i = 1; i <= 3; i++) {
                 String v = i <= it.values.size() ? it.values.get(i - 1) : "";
                 // openUrlWithBase "" opens the environment URL itself: a home page, not a missing value.
@@ -269,6 +319,38 @@ public final class Validator {
             return;
         }
         error(line, what + " '" + value + "' is not valid", "one of: " + String.join(", ", allowed));
+    }
+
+    /**
+     * What the engine will do with an element value that it cannot read as meant: a CSS selector without "css=" or a
+     * value whose prefix is no selector kind is taken whole as an id, and finds nothing.
+     */
+    static String selectorProblem(String value) {
+        if (value == null || value.isBlank() || value.contains("%")) {
+            return null;
+        }
+        String v = value.trim();
+        if (v.startsWith("//") || v.startsWith("(//") || v.startsWith("((//") || v.startsWith("$") || v.matches("-?\\d+(,\\s*-?\\d+)?")) {
+            return null;
+        }
+        int eq = v.indexOf('=');
+        if (eq < 0) {
+            if (v.matches("^[#.\\[].*") || v.matches("^(a|button|div|span|input|li|ul|ol|form|select|label|img|p|h[1-6]|table|tr|td|th|nav|section|header|footer|article|main|i|textarea|option)[.#\\[].*") || v.matches(".*\\S\\s*[>~+]\\s*\\S.*")) {
+                return "\"" + v + "\" has no prefix, so Cerberus reads it as id=" + v + " and finds nothing: for a CSS selector write \"css=" + v + "\"";
+            }
+            return null;
+        }
+        String prefix = v.substring(0, eq);
+        if (PREFIXES.contains(prefix)) {
+            return null;
+        }
+        return "\"" + prefix + "\" is not a selector kind, so Cerberus reads the whole value as an id and finds nothing: write css=" + v
+                + " for a CSS selector (kinds: id= xpath= css= name= class= link= data-cerberus= text= querySelector=)";
+    }
+
+    private static String suggestOr(String wanted, Collection<String> known, String otherwise) {
+        List<String> best = Text.closest(wanted, known, 3);
+        return best.isEmpty() ? otherwise : "did you mean " + String.join(", ", best) + "? (" + otherwise + ")";
     }
 
     private static String suggest(String wanted, Collection<String> known) {

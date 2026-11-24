@@ -107,6 +107,40 @@ missing and changes nothing.
 - Every file of an execution is listed with its id. `read file:<id>` returns a log or a text file, a
   page source as an outline, a screenshot as an image the model sees (scaled down above 1568 px).
   `read file:<id> raw from=N` returns the file as stored, from character N.
+- A failed execution shows every failing line, not only the first, with:
+  - the values the engine used, and the line as written when they came from properties;
+  - how long the line took (a wait that ran to its timeout);
+  - what the saved page holds instead (the closest element, the text actually read) and, for two long
+    compared values, where they first differ;
+  - for a `callService`, the method, URL, HTTP status, content type, time and the start of the body, with
+    what the status means (404: the path does not exist on this environment);
+  - the screenshot and page source of that line, by file id;
+  - when the failing lines come from a library step, the library testcase to fix and how many testcases
+    use it;
+  - what the message says about the world rather than the testcase (an address that does not resolve,
+    a site that does not answer, a robot that could not start, an element covered by an overlay);
+  - browser console errors, and the last OK run on the same target with whether the testcase version
+    changed since.
+  Passing steps fold into one line. When a `run` ends with one failed execution, this analysis comes in
+  the `run` answer itself.
+
+## Long lists
+
+- Every listing gives its total and, when it is cut, how many are left and the ref of the next page:
+  `* from=251` for testcases (any scope: folder, `app:X`, `label:X`, `status:X`), `services from=30`
+  for objects, `tag:<tag> status=FAILED from=21`, `runs:F/TC limit=50 before=<id>`,
+  `executions status=FA before=<id>`, `journal from=21`, `find {from:101}`. A cut `find` names every
+  testcase it did not show (by folder when there are many).
+- A tag summary groups failures by cause. Above 30 passed executions it counts them by folder
+  (`tag:<tag> status=OK` lists them); beyond the answer's room it says how many failures are left.
+
+## Writing checks
+
+Before anything is written, a write is refused, with the line and a fix, when it calls a service or a
+data library that does not exist (or is not created by the same write), or holds a character the
+database cannot store (Cerberus' tables are utf8: no emoji). It warns when an element value would be
+read as an id by the engine (a CSS selector without `css=`, an unknown prefix) and suggests the
+closest property for a `%property.x%` that the testcase does not define.
 
 ## JVM properties (all optional)
 

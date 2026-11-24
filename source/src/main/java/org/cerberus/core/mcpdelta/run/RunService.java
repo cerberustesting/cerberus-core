@@ -337,7 +337,7 @@ public final class RunService {
         }
         String summary = notes + reader.tag(runTag, false) + flaky(runTag);
         if (finished) {
-            return header + summary.stripTrailing();
+            return header + summary.stripTrailing() + failedDetail(runTag);
         }
         int[] progress = ctx.db.read(c -> {
             Row q = Db.one(c, "SELECT COUNT(*) total, SUM(" + ExecutionReader.FINISHED + ") finished FROM testcaseexecutionqueue q WHERE Tag=?"
@@ -347,6 +347,19 @@ public final class RunService {
         });
         return header + summary.stripTrailing() + "\n" + reader.progress(runTag) + "still running (" + progress[0] + "/" + progress[1]
                 + " done) — call run {tag:\"" + runTag + "\"} to wait for the rest";
+    }
+
+    /**
+     * One execution failed: its analysis comes with the answer (the path to the failure, values as used and as
+     * written, the page or the service, its files, the last time it passed), so the fix needs no other call.
+     */
+    private String failedDetail(String runTag) {
+        List<Row> bad = ctx.db.read(c -> Db.query(c, "SELECT e.ID FROM testcaseexecution e JOIN (SELECT MAX(ID) mx FROM testcaseexecution"
+                + " WHERE Tag=? GROUP BY Test, TestCase, Country, Environment) m ON m.mx=e.ID WHERE e.ControlStatus IN ('FA','KO','NA','CA')", runTag));
+        if (bad.size() != 1) {
+            return bad.size() > 1 ? "\n(each failure in detail: read run:<id>)" : "";
+        }
+        return "\n\n── the failure in detail:\n" + reader.execution(bad.get(0).s("ID"), false).stripTrailing();
     }
 
     /**

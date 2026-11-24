@@ -105,19 +105,47 @@ public final class ObjService {
                 + " to read or change the others.\n" : "") + doc;
     }
 
+    /** "services", "datalibs:ACC", "robots from=201": a page of a listing, within {@code room} characters. */
+    public String listing(Connection c, String raw, int from, int room) throws SQLException {
+        String r = raw.trim();
+        int colon = r.indexOf(':');
+        Entity e = Specs.byPlural(colon < 0 ? r : r.substring(0, colon));
+        return listing(c, e, colon < 0 ? "" : r.substring(colon + 1).trim(), from, room);
+    }
+
     private String listing(Connection c, Entity e, String filter) throws SQLException {
-        List<Row> rows = ObjStore.list(c, e, filter, 500);
+        return listing(c, e, filter, 1, 24_000);
+    }
+
+    private String listing(Connection c, Entity e, String filter, int from, int room) throws SQLException {
+        int total = ObjStore.count(c, e, filter);
+        List<Row> rows = ObjStore.list(c, e, filter, 2000, from - 1);
+        String ref = e.plural + (Text.isBlank(filter) ? "" : ":" + filter);
         StringBuilder sb = new StringBuilder(e.plural).append(Text.isBlank(filter) ? "" : " matching " + filter).append(" — ")
-                .append(rows.size() == 500 ? "500+" : rows.size()).append(" · ").append(e.summary == null ? "" : e.summary).append('\n');
+                .append(total).append(from > 1 ? " (from " + from + ")" : "").append(" · ").append(e.summary == null ? "" : e.summary).append('\n');
+        int index = from - 1;
         if (e.isCollection()) {
-            for (Row r : rows) {
-                sb.append("  ").append(e.kind).append(':').append(r.s("k0")).append("  (").append(r.s("n")).append(")\n");
+            for (Row row : rows) {
+                if (sb.length() > room) {
+                    return sb.append("… ").append(total - index).append(" more: read \"").append(ref).append(" from=").append(index + 1).append("\"\n").toString();
+                }
+                index++;
+                sb.append("  ").append(e.kind).append(':').append(row.s("k0")).append("  (").append(row.s("n")).append(")\n");
             }
             return sb.toString();
         }
         String previous = null;
         int same = 1;
         for (Row r : rows) {
+            if (sb.length() > room && !String.join("/", ObjStore.trimKey(keyOf(e, r))).equals(previous)) {
+                if (same > 1) {
+                    sb.setLength(sb.length() - 1);
+                    sb.append("  ×").append(same).append(" with this key\n");
+                }
+                return sb.append("… ").append(total - index).append(" more: read \"").append(ref).append(" from=").append(index + 1)
+                        .append("\" for the next ones, or a filter (").append(e.plural).append(":<text>)\n").toString();
+            }
+            index++;
             String key = String.join("/", ObjStore.trimKey(keyOf(e, r)));
             // Rows that share a key (Cerberus does not always enforce it) are one entry here: only the first is reachable.
             if (key.equals(previous)) {

@@ -46,12 +46,13 @@ public final class ReadTool implements Tool {
         return "Read Cerberus as compact text, several refs per call. \"live:<url>\" = a page as the robot's browser shows it (visible elements, "
                 + "regions, closed menus, selectors), no testcase needed. \"Folder/Testcase\" = the testcase document (what write accepts back); "
                 + "\"Folder\", \"Folder/PREFIX-*\", \"app:X\", \"label:X\", \"*\" = listings with last run; \"run:<id>\" = an execution analysed (\"run:<id> props=a,b\" = those values whole); "
-                + "\"tag:<tag>\" = all executions of a tag; \"runs:Folder/Testcase\" = history; \"page:<id>\" = outline of the page the robot saved "
+                + "\"tag:<tag>\" = all executions of a tag (\"tag:<tag> status=FAILED\" one per line); \"runs:Folder/Testcase\" = history (limit=, before=); \"page:<id>\" = outline of the page the robot saved "
                 + "(its elements, ids, texts); \"targets\" = valid country/env/robot; "
                 + "\"catalog\", \"catalog:<action|control>\", \"catalog:variables\" = what exists; \"executions status=FA env=QA\"; \"file:<id>\" = a file of a run (log, page source, screenshot as an image; \"file:<id> raw from=N\" as stored); "
                 + "\"library\" = library steps and duplicates; objects as documents: \"application:X\", \"service:X\", \"campaign:X\", \"robot:X\", "
                 + "\"environment:SYS/FR/QA\", \"folder:X\", \"invariant:ID\", \"labels:SYS\", \"datalib:X\", \"context:login\", and their plurals "
-                + "(\"robots\", \"applications:DEFAULT\"); \"journal\"; \"version\"; \"guide\" = full syntax.";
+                + "(\"robots\", \"applications:DEFAULT\"); \"journal\"; \"version\"; \"guide\" = full syntax. "
+                + "A cut listing names what is left and the ref of its next page (\"<listing> from=N\").";
     }
 
     @Override

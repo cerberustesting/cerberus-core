@@ -56,6 +56,11 @@ public final class FindService {
     }
 
     public String find(String text, String scope, boolean regex, boolean caseSensitive, int limit) {
+        return find(text, scope, regex, caseSensitive, limit, 1);
+    }
+
+    /** {@code from}: the first matching line to show (1-based), to page through a long answer. */
+    public String find(String text, String scope, boolean regex, boolean caseSensitive, int limit, int from) {
         if (Text.isBlank(text)) {
             throw new Tool.ToolError("find needs text");
         }
@@ -76,7 +81,11 @@ public final class FindService {
             List<String[]> candidates = candidates(c, regex ? text : sqlKey(text), regex);
             DbResolver resolver = new DbResolver(c, ctx.catalog);
             Map<String, List<String>> hits = new LinkedHashMap<>();
+            // Every matching testcase with its count of lines, shown or not: nothing found is left unnamed.
+            Map<String, Integer> beyond = new LinkedHashMap<>();
+            Set<String> matching = new LinkedHashSet<>();
             int lines = 0;
+            int seen = 0;
             int truncated = 0;
             for (String[] cand : candidates) {
                 String ref = cand[0] + "/" + cand[1];
@@ -96,8 +105,14 @@ public final class FindService {
                     if (!p.matcher(line).find()) {
                         continue;
                     }
+                    matching.add(ref);
+                    seen++;
+                    if (seen < from) {
+                        continue;
+                    }
                     if (lines >= limit) {
                         truncated++;
+                        beyond.merge(ref, 1, Integer::sum);
                         continue;
                     }
                     // Actions and controls are placed in their step; header, prop and step lines speak for themselves.
@@ -107,10 +122,12 @@ public final class FindService {
                 }
             }
             if (hits.isEmpty()) {
-                return "no match for " + Text.quote(text) + " in " + in + " (" + inScope.size() + " testcases)";
+                return seen > 0 ? Text.quote(text) + ": " + seen + " lines in " + matching.size() + " testcases, none from line " + from
+                        : "no match for " + Text.quote(text) + " in " + in + " (" + inScope.size() + " testcases)";
             }
-            StringBuilder sb = new StringBuilder(Text.quote(text)).append(": ").append(lines + truncated).append(" lines in ")
-                    .append(hits.size()).append(" testcases (scope ").append(in).append(", ").append(inScope.size()).append(" searched)\n");
+            StringBuilder sb = new StringBuilder(Text.quote(text)).append(": ").append(seen).append(" lines in ")
+                    .append(matching.size()).append(" testcases (scope ").append(in).append(", ").append(inScope.size()).append(" searched)")
+                    .append(from > 1 || truncated > 0 ? ", lines " + from + "–" + (from + lines - 1) + " shown" : "").append('\n');
             for (Map.Entry<String, List<String>> e : hits.entrySet()) {
                 sb.append(e.getKey()).append('\n');
                 for (String l : e.getValue()) {
@@ -118,7 +135,23 @@ public final class FindService {
                 }
             }
             if (truncated > 0) {
-                sb.append("… ").append(truncated).append(" more lines; narrow the scope or raise limit\n");
+                sb.append("… ").append(truncated).append(" more lines in ").append(beyond.size()).append(" testcases: ");
+                if (beyond.size() <= 40) {
+                    sb.append(beyond.entrySet().stream().map(x -> x.getKey() + (x.getValue() > 1 ? " (" + x.getValue() + ")" : ""))
+                            .collect(java.util.stream.Collectors.joining(", ")));
+                } else {
+                    // Many testcases: by folder (testcases, lines), each folder a scope to search or read in turn.
+                    Map<String, int[]> byFolder = new LinkedHashMap<>();
+                    beyond.forEach((ref, n) -> {
+                        int[] c2 = byFolder.computeIfAbsent(ref.substring(0, ref.lastIndexOf('/')), k -> new int[2]);
+                        c2[0]++;
+                        c2[1] += n;
+                    });
+                    sb.append("by folder (testcases/lines) ").append(byFolder.entrySet().stream()
+                            .map(x -> x.getKey() + " " + x.getValue()[0] + "/" + x.getValue()[1]).collect(java.util.stream.Collectors.joining(", ")));
+                }
+                sb
+                        .append("\nnext lines: find with from:").append(from + lines).append(" (or raise limit, or narrow the scope)\n");
             }
             return sb.toString();
         });

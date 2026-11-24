@@ -129,14 +129,14 @@ public final class ReadService {
         if (lower.equals("targets") || lower.startsWith("targets:")) {
             return ctx.db.read(c -> targets(c, ref.contains(":") ? ref.substring(ref.indexOf(':') + 1).trim() : ""));
         }
-        if (lower.equals("journal") || lower.startsWith("delta:")) {
-            return journal(lower.startsWith("delta:") ? ref.substring(6).trim() : null);
+        if (lower.equals("journal") || lower.startsWith("journal ") || lower.startsWith("delta:")) {
+            return journal(lower.startsWith("delta:") ? ref.substring(6).trim() : null, lower.startsWith("journal ") ? from(ref) : 1);
         }
         if (lower.startsWith("run:") || lower.startsWith("exe:")) {
             return executions.execution(ref.substring(4).trim(), full, room);
         }
         if (lower.startsWith("tag:")) {
-            return executions.tag(ref.substring(4).trim(), full);
+            return executions.tag(ref.substring(4).trim(), full, Math.max(4000, room));
         }
         if (lower.startsWith("file:")) {
             return more.file(ref.substring(5), room);
@@ -153,7 +153,10 @@ public final class ReadService {
         if (lower.equals("systems")) {
             return more.systems();
         }
-        if (ObjService.isListing(ref) || ObjService.parseRef(ref) != null) {
+        if (ObjService.isListing(withoutFrom(ref))) {
+            return ctx.db.read(c -> objects.listing(c, withoutFrom(ref), from(ref), room));
+        }
+        if (ObjService.parseRef(ref) != null) {
             return ctx.db.read(c -> objects.read(c, ref));
         }
         if (lower.startsWith("page:")) {
@@ -162,14 +165,28 @@ public final class ReadService {
         if (lower.startsWith("runs:")) {
             return executions.history(ref.substring(5).trim());
         }
-        String[] parts = Index.splitRef(ref);
-        boolean scope = ref.equals("*") || lower.startsWith("app:") || lower.startsWith("label:") || lower.startsWith("status:")
+        int from = from(ref);
+        String scopeRef = withoutFrom(ref);
+        String[] parts = Index.splitRef(scopeRef);
+        boolean scope = scopeRef.equals("*") || lower.startsWith("app:") || lower.startsWith("label:") || lower.startsWith("status:")
                 || lower.startsWith("system:") || lower.startsWith("type:") || lower.startsWith("q:")
-                || parts == null || ref.endsWith("/*") || ref.contains("*");
+                || parts == null || scopeRef.endsWith("/*") || scopeRef.contains("*");
         if (!scope) {
             return ctx.db.read(c -> testcase(c, parts[0], parts[1], full));
         }
-        return ctx.db.read(c -> listing(c, ref, room));
+        return ctx.db.read(c -> listing(c, scopeRef, from, room));
+    }
+
+    private static final java.util.regex.Pattern FROM = java.util.regex.Pattern.compile("\\s+from=(\\d+)\\s*$");
+
+    /** The page a listing starts at: "&lt;listing&gt; from=N" (1 = the first entry). */
+    static int from(String ref) {
+        java.util.regex.Matcher m = FROM.matcher(ref);
+        return m.find() ? Math.max(1, Integer.parseInt(m.group(1))) : 1;
+    }
+
+    static String withoutFrom(String ref) {
+        return FROM.matcher(ref).replaceAll("").trim();
     }
 
     // ---------------------------------------------------------------- testcases
@@ -212,11 +229,12 @@ public final class ReadService {
 
     private static String usedBy(Connection c, String test, String testcase) throws SQLException {
         List<Row> rows = Db.query(c, "SELECT Test, Testcase, COUNT(*) n FROM testcasestep WHERE LibraryStepTest=? AND LibraryStepTestcase=?"
-                + " AND IsUsingLibraryStep=1 GROUP BY Test, Testcase ORDER BY Test, Testcase LIMIT 30", test, testcase);
-        return rows.stream().map(r -> r.s("Test") + "/" + r.s("Testcase")).collect(Collectors.joining(", "));
+                + " AND IsUsingLibraryStep=1 GROUP BY Test, Testcase ORDER BY Test, Testcase", test, testcase);
+        // All of them: a change to a library step reaches each one, so each one is named.
+        return (rows.size() > 5 ? rows.size() + ": " : "") + rows.stream().map(r -> r.s("Test") + "/" + r.s("Testcase")).collect(Collectors.joining(", "));
     }
 
-    private String listing(Connection c, String scope, int room) throws SQLException {
+    private String listing(Connection c, String scope, int from, int room) throws SQLException {
         List<Index.Tc> list = Index.resolve(c, scope);
         if (list.isEmpty()) {
             String hint = Text.closest(scope, ctx.catalog.tests(), 4).stream().collect(Collectors.joining(", "));
@@ -238,16 +256,28 @@ public final class ReadService {
         for (Index.Tc t : list) {
             byFolder.computeIfAbsent(t.test(), k -> new ArrayList<>()).add(t);
         }
+        if (byFolder.size() > 1 || from > 1) {
+            sb.append(scope).append(" — ").append(list.size()).append(" testcases in ").append(byFolder.size()).append(" folders")
+                    .append(from > 1 ? ", from " + from : "").append('\n');
+        }
         int width = list.stream().mapToInt(t -> t.testcase().length()).max().orElse(8);
-        int shown = 0;
+        int index = 0;
         for (Map.Entry<String, List<Index.Tc>> e : byFolder.entrySet()) {
-            sb.append(e.getKey()).append(" — ").append(e.getValue().size()).append(" testcases\n");
+            boolean header = false;
             for (Index.Tc t : e.getValue()) {
+                index++;
+                if (index < from) {
+                    continue;
+                }
                 if (sb.length() > room) {
-                    sb.append("… ").append(list.size() - shown).append(" more; narrow the scope (Folder/PREFIX-*, app:, status:)\n");
+                    sb.append("… ").append(list.size() - index + 1).append(" more (").append(index).append("–").append(list.size())
+                            .append("): read \"").append(scope).append(" from=").append(index).append("\" for the next ones, or narrow the scope (Folder, Folder/PREFIX-*, app:, status:, label:)\n");
                     return sb.toString();
                 }
-                shown++;
+                if (!header) {
+                    sb.append(e.getKey()).append(" — ").append(e.getValue().size()).append(" testcases").append(index > from || from == 1 ? "" : " (from " + t.testcase() + ")").append('\n');
+                    header = true;
+                }
                 sb.append("  ").append(String.format("%-" + width + "s", t.testcase())).append("  ")
                         .append(t.status()).append("  ").append(t.application()).append("  ").append(Text.truncate(t.title(), 70));
                 if (!t.active()) {
@@ -357,7 +387,7 @@ public final class ReadService {
         return sb.toString();
     }
 
-    private String journal(String id) {
+    private String journal(String id, int from) {
         if (id != null) {
             Journal.Delta d = ctx.journal.load(id);
             if (d == null) {
@@ -375,13 +405,15 @@ public final class ReadService {
             }
             return sb.toString();
         }
-        List<Journal.Delta> recent = ctx.journal.recent(20);
+        List<Journal.Delta> recent = ctx.journal.recent(from - 1 + 21);
         if (recent.isEmpty()) {
             return "journal is empty";
         }
-        return recent.stream().map(d -> d.id + "  " + localTime(d.time) + "  " + Text.nz(d.user) + "  "
+        List<Journal.Delta> page = recent.subList(Math.min(recent.size(), from - 1), Math.min(recent.size(), from - 1 + 20));
+        String text = page.stream().map(d -> d.id + "  " + localTime(d.time) + "  " + Text.nz(d.user) + "  "
                 + Text.truncate(Text.nz(d.intent), 60) + "  · " + touched(d)
                 + (d.undoneBy != null ? "  [undone by " + d.undoneBy + "]" : "")).collect(Collectors.joining("\n"));
+        return recent.size() > from - 1 + 20 ? text + "\n… older: read \"journal from=" + (from + 20) + "\" (delta:<id> for one)" : text;
     }
 
     /** The journal keeps UTC instants; they are shown in the server's zone, like execution times. */

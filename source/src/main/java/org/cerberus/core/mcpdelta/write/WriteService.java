@@ -211,9 +211,11 @@ public final class WriteService {
         Map<String, Target> targets = new LinkedHashMap<>();
         ObjWrites objects = new ObjWrites(ctx);
 
+        boolean fourByte = ctx.catalog.fourByteText();
         // 1. Whole documents: create, or replace what a testcase (or an object) is.
         for (int i = 0; i < req.docs.size(); i++) {
             String where = req.docs.size() == 1 ? "doc" : "docs[" + i + "]";
+            storable(req.docs.get(i), where, diags, fourByte);
             String[] parts = ObjWrites.split(req.docs.get(i));
             objects.addDocs(parts[1], where, diags);
             if (parts[0].isBlank()) {
@@ -263,6 +265,7 @@ public final class WriteService {
             if (text == null) {
                 continue;
             }
+            storable(text, ref, diags, fourByte);
             List<Diagnostic> syntax = new ArrayList<>();
             List<TcDoc> parsed = DocParser.parseLenient(text, ref, syntax);
             diags.addAll(withLineText(syntax, text));
@@ -281,6 +284,7 @@ public final class WriteService {
 
         // 3. Scoped replacement: one rule, every matching value in the scope.
         for (Replace rule : req.replace) {
+            storable(rule.with, "replace", diags, fourByte);
             replace(c, rule, resolver, targets, diags, out.notes);
         }
 
@@ -314,7 +318,9 @@ public final class WriteService {
             for (Target t : targets.values()) {
                 if (t.doc != null) {
                     boolean exists = t.base != null || AggregateStore.load(c, t.test, t.testcase, false) != null;
-                    new Validator(ctx.catalog, diags, t.ref).known(objects.created("folder"), objects.created("application")).check(t.doc, !exists);
+                    new Validator(ctx.catalog, diags, t.ref).known(objects.created("folder"), objects.created("application"))
+                            .objects(names(c, "SELECT Service n FROM appservice", objects.created("service")),
+                                    names(c, "SELECT DISTINCT Name n FROM testdatalib", objects.created("datalib"))).check(t.doc, !exists);
                 }
             }
             throw new DocException(diags);
@@ -330,7 +336,10 @@ public final class WriteService {
             out.notes.addAll(objects.holdReasons);
         }
 
-        // 5b. Testcases, library testcases first so the steps that use them resolve.
+        // 5b. Testcases, library testcases first so the steps that use them resolve. Services and data libraries are
+        // read after the objects of this write are applied: one created here exists for its testcases.
+        java.util.Set<String> services = names(c, "SELECT Service n FROM appservice", objects.created("service"));
+        java.util.Set<String> datalibs = names(c, "SELECT DISTINCT Name n FROM testdatalib", objects.created("datalib"));
         List<Target> ordered = new ArrayList<>(targets.values());
         ordered.sort((a, b) -> Boolean.compare(!definesLibrary(a.doc), !definesLibrary(b.doc)));
         for (Target t : ordered) {
@@ -355,9 +364,10 @@ public final class WriteService {
                 ch.kind = "deleted";
             } else {
                 List<Diagnostic> found = new ArrayList<>();
-                new Validator(ctx.catalog, found, t.ref).known(objects.created("folder"), objects.created("application")).check(t.doc, base == null);
+                new Validator(ctx.catalog, found, t.ref).known(objects.created("folder"), objects.created("application"))
+                        .objects(services, datalibs).check(t.doc, base == null);
                 target = new RowBuilder(resolver, found, t.ref).build(t.doc, base);
-                diags.addAll(tolerateExisting(found, base, resolver, t.ref));
+                diags.addAll(tolerateExisting(found, base, resolver, t.ref, services, datalibs));
                 if (diags.stream().anyMatch(d -> d.error() && t.ref.equals(d.where()))) {
                     continue;
                 }
@@ -440,13 +450,47 @@ public final class WriteService {
      * A problem the testcase already had before this write (an empty step title, a deprecated action) is
      * reported, not blocking: the model is not made to fix what it did not touch.
      */
-    private List<Diagnostic> tolerateExisting(List<Diagnostic> found, Aggregate base, DbResolver resolver, String ref) {
+    /**
+     * Characters the database cannot keep, said line by line before anything is written: Cerberus' tables are utf8
+     * (3 bytes), so an emoji or any character beyond U+FFFF would fail the whole transaction with a database error.
+     */
+    static void storable(String text, String where, List<Diagnostic> diags, boolean fourByte) {
+        if (fourByte || text == null) {
+            return;
+        }
+        String[] lines = text.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String l = lines[i];
+            for (int k = 0; k < l.length(); ) {
+                int cp = l.codePointAt(k);
+                if (cp > 0xFFFF) {
+                    diags.add(Diagnostic.error(where, i + 1, "\"" + new String(Character.toChars(cp)) + "\" (U+" + Integer.toHexString(cp).toUpperCase()
+                            + ") cannot be stored: this Cerberus database keeps text as 3-byte UTF-8, without emoji or other characters beyond U+FFFF",
+                            "remove it, or write it in words"));
+                    break;
+                }
+                k += Character.charCount(cp);
+            }
+        }
+    }
+
+    /** Names a column of the instance holds, with those this write creates. */
+    private static java.util.Set<String> names(Connection c, String sql, java.util.Set<String> created) throws SQLException {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>(created);
+        for (Db.Row r : Db.query(c, sql)) {
+            out.add(r.s("n"));
+        }
+        return out;
+    }
+
+    private List<Diagnostic> tolerateExisting(List<Diagnostic> found, Aggregate base, DbResolver resolver, String ref,
+                                              java.util.Set<String> services, java.util.Set<String> datalibs) {
         if (base == null || found.stream().noneMatch(Diagnostic::error)) {
             return found;
         }
         List<Diagnostic> baseDiags = new ArrayList<>();
         TcDoc baseDoc = RowMapper.toDoc(base, resolver, false);
-        new Validator(ctx.catalog, baseDiags, ref).check(baseDoc, false);
+        new Validator(ctx.catalog, baseDiags, ref).objects(services, datalibs).check(baseDoc, false);
         new RowBuilder(resolver, baseDiags, ref).build(baseDoc, base);
         java.util.Set<String> existing = new java.util.HashSet<>();
         for (Diagnostic d : baseDiags) {

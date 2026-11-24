@@ -53,6 +53,7 @@ public final class FindTool implements Tool {
         props.put("regex", Map.of("type", "boolean"));
         props.put("caseSensitive", Map.of("type", "boolean"));
         props.put("limit", Map.of("type", "integer", "description", "Max lines (default 100)."));
+        props.put("from", Map.of("type", "integer", "description", "First matching line to show (default 1): the next page of a long answer."));
         return Map.of("type", "object", "properties", props, "required", List.of("text"));
     }
 
@@ -65,6 +66,7 @@ public final class FindTool implements Tool {
     public String call(JsonNode args) {
         org.cerberus.core.mcpdelta.util.Access.require(org.cerberus.core.mcpdelta.util.Access.READ, "search Cerberus data");
         return service.find(Args.str(args, "text", Args.str(args, "query", "")), Args.str(args, "in", Args.str(args, "scope", "*")),
-                Args.bool(args, "regex", false), Args.bool(args, "caseSensitive", false), Args.integer(args, "limit", 100));
+                Args.bool(args, "regex", false), Args.bool(args, "caseSensitive", false), Args.integer(args, "limit", 100),
+                Math.max(1, Args.integer(args, "from", 1)));
     }
 }

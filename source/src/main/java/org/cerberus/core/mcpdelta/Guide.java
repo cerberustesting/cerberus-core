@@ -56,13 +56,17 @@ public final class Guide {
             - read: refs like "Folder/Testcase", "Folder", "app:X", "run:<id>", "tag:<tag>", "page:<id>" (what the robot saw), \
             "executions status=FA env=QA", "run:<id> props=a,b", "file:<id>" (logs, page source, screenshots), "library", "targets", "catalog", "catalog:<name>", "catalog:variables", \
             "journal", "guide". Several refs at once.
+            - Long lists come whole, page by page: when an answer is cut it says how many are left and the exact ref of the \
+            next page ("* from=251", "tag:X status=FAILED from=21", "executions status=FA before=2132", find from:101).
             - find: where a value is used, across a scope.
             - write: docs (whole testcases, new or replaced), edits [{ref, old, new}] on the document as read \
             (like a file editor), replace [{find, with, in}] for rules over many testcases, delete — all in one call, one atomic \
             transaction; the answer is the diff and a delta id. dryRun:true simulates. Add run:{env:"QA"} to run what you \
             just wrote and get the verdicts in the same answer.
             - run: execute testcases, scopes or a campaign on a robot and wait; failures come back grouped by cause with \
-            the failing line, the message and what the page actually contained. What already passed in this session and has \
+            the failing line, the message and what the page actually contained. A single failure comes analysed in full: \
+            values as used and as written, the library step its lines come from, the service's HTTP answer, the files of \
+            the failing line, and the last time it passed (same testcase version or not). What already passed in this session and has \
             not changed is not run again, so running the whole folder after a fix costs only what changed. debug:true starts Cerberus' debug mode \
             on one testcase (paused before each action; do:next with count, retry, stop) and shows the page after each move.
             - undo: revert a delta.
@@ -122,11 +126,24 @@ public final class Guide {
               tag X) and goes on on the server — do not send it again.
 
             EXECUTIONS AND FILES
-              run:<id>              the execution: failing lines, real values, hints; values cut at 40 characters
+              run:<id>              the execution: every failing line with the values it used (and as written when
+                                    they came from properties), its duration, the page's or the service's answer
+                                    (HTTP status, body), the files of that line, where its lines live when they come
+                                    from a library step, browser console errors, and the last OK run on the same
+                                    target; passing steps fold into one line; values cut at 40 characters
               run:<id> props=a,b    those properties whole;  full:true  every line, message and value whole
               file:<id>             a file of the run (ids listed by run:<id>): a log or text, a page source as an
                                     outline, a screenshot attached as an image
               file:<id> raw [from=N]  the file as stored, from character N;  file:<id> <text>  lines containing it
+              tag:<tag>             a run or campaign: failures grouped by cause; tag:<tag> status=KO|FA|OK|FAILED|ERROR [from=N]
+                                    lists those executions one per line, page by page
+              runs:F/TC [limit=N] [env=] [country=] [status=] [before=<id>]   a testcase's executions, latest first
+              executions status= env= country= folder= testcase= tag= robot= since=YYYY-MM-DD [limit=N] [before=<id>]
+
+            LISTINGS
+              Every listing gives its total and, when cut, the ref of the next page: "<listing> from=N" for
+              testcases (Folder, app:X, label:X, status:X, *) and objects (services, datalibs:ACC, ...), "journal from=21",
+              find {from:N}. Nothing is left out without being counted and named.
               Secrets stay hidden (***): Cerberus' own, values of properties named like one (password, token, key…),
               datalib entries that are encrypted or named like a secret, service headers carrying a credential.
               Writing *** back keeps the stored value.

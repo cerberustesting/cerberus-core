@@ -78,6 +78,7 @@ public final class Catalog {
     private volatile Set<String> tests = Set.of();
     private volatile List<Label> labels = List.of();
     private volatile Map<String, List<String>> appUrls = Map.of();
+    private volatile boolean fourByteText = true;
 
     public Catalog(Db db) {
         this.db = db;
@@ -144,6 +145,10 @@ public final class Catalog {
                 for (Row r : Db.query(c, "SELECT Application, IP, URL FROM countryenvironmentparameters WHERE IsActive=1")) {
                     urls.computeIfAbsent(r.s("Application"), k -> new ArrayList<>()).add(r.s("IP") + "|" + r.s("URL"));
                 }
+                // Cerberus' own schema keeps text as utf8 (3 bytes): no emoji. An instance migrated to utf8mb4 takes them.
+                Row cs = Db.one(c, "SELECT CHARACTER_SET_NAME cs FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()"
+                        + " AND TABLE_NAME='testcasestepaction' AND COLUMN_NAME='Value1'");
+                fourByteText = cs == null || cs.s("cs").equalsIgnoreCase("utf8mb4");
                 appUrls = urls;
                 invariants = inv;
                 applications = apps;
@@ -159,6 +164,12 @@ public final class Catalog {
     public List<String> baseUrls(String application) {
         refresh();
         return appUrls.getOrDefault(application, List.of());
+    }
+
+    /** True when the database stores characters beyond U+FFFF (emoji): its text columns are utf8mb4. */
+    public boolean fourByteText() {
+        refresh();
+        return fourByteText;
     }
 
     public void invalidate() {

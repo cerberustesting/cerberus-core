@@ -180,7 +180,10 @@ final class MoreReads {
         return attached ? "image " + size + " attached" : Files.size(p) + " bytes, image not attached (at most 4 images per answer): " + p;
     }
 
-    /** Executions by criteria: "executions status=FA env=QA folder=DemoShop testcase=DEMO-001 tag=x country=FR limit=30". */
+    /**
+     * Executions by criteria, latest first: "executions status=FA env=QA folder=DemoShop testcase=DEMO-001 tag=x country=FR
+     * robot=R since=2026-11-01 limit=30 before=&lt;id&gt;". The count is the whole match; before= pages to older ones.
+     */
     String executions(String arg) {
         Map<String, String> f = new LinkedHashMap<>();
         for (String tok : arg.trim().split("\\s+")) {
@@ -189,29 +192,56 @@ final class MoreReads {
                 f.put(tok.substring(0, eq).toLowerCase(Locale.ROOT), tok.substring(eq + 1));
             }
         }
-        StringBuilder sql = new StringBuilder("SELECT ID, Test, TestCase, Environment, Country, ControlStatus, ControlMessage, Tag, Start FROM testcaseexecution WHERE 1=1");
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
         List<Object> params = new ArrayList<>();
         Map<String, String> cols = Map.of("status", "ControlStatus", "env", "Environment", "environment", "Environment",
                 "folder", "Test", "test", "Test", "testcase", "TestCase", "tag", "Tag", "country", "Country", "robot", "robot");
+        List<String> unknown = new ArrayList<>();
         for (Map.Entry<String, String> e : f.entrySet()) {
             String col = cols.get(e.getKey());
             if (col != null) {
-                sql.append(" AND `").append(col).append("`=?");
+                where.append(" AND `").append(col).append("`=?");
                 params.add(e.getValue());
+            } else if (e.getKey().equals("since")) {
+                where.append(" AND Start>=?");
+                params.add(e.getValue().length() == 10 ? e.getValue() + " 00:00:00" : e.getValue());
+            } else if (!List.of("limit", "before").contains(e.getKey())) {
+                unknown.add(e.getKey());
             }
         }
+        if (!unknown.isEmpty()) {
+            return "!! executions: unknown filter " + String.join(", ", unknown)
+                    + " — known: status env country folder testcase tag robot since=YYYY-MM-DD limit=N before=<id>";
+        }
         int limit = Math.max(1, Math.min(200, parseInt(f.get("limit"), 30)));
-        sql.append(" ORDER BY ID DESC LIMIT ").append(limit);
+        String before = f.containsKey("before") ? " AND ID<" + parseInt(f.get("before"), Integer.MAX_VALUE) : "";
         return ctx.db.read(c -> {
-            List<Row> rows = Db.query(c, sql.toString(), params.toArray());
+            Row count = Db.one(c, "SELECT COUNT(*) n FROM testcaseexecution" + where, params.toArray());
+            List<Row> rows = Db.query(c, "SELECT ID, Test, TestCase, Environment, Country, ControlStatus, ControlMessage, Tag, Start FROM testcaseexecution"
+                    + where + before + " ORDER BY ID DESC LIMIT " + (limit + 1), params.toArray());
             if (rows.isEmpty()) {
                 return "no execution matches " + f;
             }
-            StringBuilder sb = new StringBuilder("executions ").append(f.isEmpty() ? "" : f.toString()).append(" — latest ").append(rows.size()).append('\n');
+            boolean older = rows.size() > limit;
+            if (older) {
+                rows = rows.subList(0, limit);
+            }
+            StringBuilder sb = new StringBuilder("executions ").append(f.isEmpty() ? "" : f.toString()).append(" — ")
+                    .append(count == null ? "?" : count.s("n")).append(" match, ").append(rows.size()).append(" shown, latest first\n");
             for (Row r : rows) {
                 sb.append(String.format("%-3s", r.s("ControlStatus"))).append(" #").append(r.s("ID")).append(' ').append(r.s("Test")).append('/')
                         .append(r.s("TestCase")).append(' ').append(r.s("Environment")).append('/').append(r.s("Country"))
-                        .append(" · ").append(r.s("Tag")).append("  ").append(Text.truncate(Text.oneLine(r.s("ControlMessage")), 80)).append('\n');
+                        .append(' ').append(r.s("Start").length() >= 16 ? r.s("Start").substring(5, 16) : r.s("Start"))
+                        .append(" · ").append(r.s("Tag")).append("  ").append(Text.truncate(ExecutionReader.clean(r.s("ControlMessage")), 80)).append('\n');
+            }
+            if (older) {
+                StringBuilder next = new StringBuilder("executions");
+                f.forEach((k, v) -> {
+                    if (!k.equals("before")) {
+                        next.append(' ').append(k).append('=').append(v);
+                    }
+                });
+                sb.append("… older: read \"").append(next).append(" before=").append(rows.get(rows.size() - 1).s("ID")).append("\"\n");
             }
             return sb.toString();
         });
@@ -232,14 +262,18 @@ final class MoreReads {
                 params.add(filter);
                 params.add("%" + filter + "%");
             }
-            sql.append(" ORDER BY s.Test, s.Testcase, s.Sort LIMIT 500");
+            sql.append(" ORDER BY s.Test, s.Testcase, s.Sort LIMIT 2001");
             List<Row> rows = Db.query(c, sql.toString(), params.toArray());
+            boolean capped = rows.size() > 2000;
+            if (capped) {
+                rows = rows.subList(0, 2000);
+            }
             if (rows.isEmpty()) {
                 return "no library step" + (Text.isBlank(filter) ? "" : " matching " + filter);
             }
             DbResolver resolver = new DbResolver(c, ctx.catalog);
             Map<String, List<String>> bySignature = new LinkedHashMap<>();
-            StringBuilder sb = new StringBuilder("library steps — ").append(rows.size()).append('\n');
+            StringBuilder sb = new StringBuilder("library steps — ").append(rows.size()).append(capped ? " (the first 2000: give a folder or a system, library:<folder>)" : "").append('\n');
             Map<String, Aggregate> loaded = new LinkedHashMap<>();
             for (Row r : rows) {
                 Integer pos = resolver.stepPosition(r.s("Test"), r.s("Testcase"), r.i("StepId"));

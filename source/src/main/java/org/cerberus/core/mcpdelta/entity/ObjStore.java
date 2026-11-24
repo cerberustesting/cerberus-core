@@ -880,37 +880,60 @@ public final class ObjStore {
     // ---------------------------------------------------------------- listings
 
     public static List<Row> list(Connection c, Entity e, String filter, int limit) throws SQLException {
+        return list(c, e, filter, limit, 0);
+    }
+
+    /** How many entries a listing has, filter applied. */
+    public static int count(Connection c, Entity e, String filter) throws SQLException {
+        if (e.isCollection()) {
+            Child ch = e.children.get(0);
+            String group = ch.link.get(0)[0];
+            String where = Text.isBlank(filter) ? "" : " WHERE `" + group + "` LIKE ?";
+            Row r = Db.one(c, "SELECT COUNT(DISTINCT `" + group + "`) n FROM " + ch.table + where, Text.isBlank(filter) ? new Object[0] : new Object[]{"%" + filter + "%"});
+            return r == null ? 0 : r.i("n");
+        }
+        List<Object> params = new ArrayList<>();
+        Row r = Db.one(c, "SELECT COUNT(*) n FROM " + e.table + where(e, filter, params), params.toArray());
+        return r == null ? 0 : r.i("n");
+    }
+
+    private static String where(Entity e, String filter, List<Object> params) {
+        if (Text.isBlank(filter)) {
+            return "";
+        }
+        StringBuilder sql = new StringBuilder(" WHERE (");
+        boolean first = true;
+        List<String> cols = new ArrayList<>(keyColumns(e));
+        if (e.title != null) {
+            cols.add(e.title);
+        }
+        for (String col : cols) {
+            sql.append(first ? "" : " OR ").append('`').append(col).append("` LIKE ?");
+            params.add("%" + filter + "%");
+            first = false;
+        }
+        if (e.filterColumn != null) {
+            sql.append(" OR `").append(e.filterColumn).append("`=?");
+            params.add(filter);
+        }
+        return sql.append(')').toString();
+    }
+
+    public static List<Row> list(Connection c, Entity e, String filter, int limit, int offset) throws SQLException {
         if (e.isCollection()) {
             Child ch = e.children.get(0);
             String group = ch.link.get(0)[0];
             String where = Text.isBlank(filter) ? "" : " WHERE `" + group + "` LIKE ?";
             return Db.query(c, "SELECT `" + group + "` AS k0, COUNT(*) AS n FROM " + ch.table + where + " GROUP BY `" + group + "` ORDER BY `" + group
-                    + "` LIMIT " + limit, Text.isBlank(filter) ? new Object[0] : new Object[]{"%" + filter + "%"});
+                    + "` LIMIT " + limit + " OFFSET " + Math.max(0, offset), Text.isBlank(filter) ? new Object[0] : new Object[]{"%" + filter + "%"});
         }
         StringBuilder sql = new StringBuilder("SELECT ").append(select(e)).append(" FROM ").append(e.table);
         List<Object> params = new ArrayList<>();
-        if (!Text.isBlank(filter)) {
-            sql.append(" WHERE (");
-            boolean first = true;
-            List<String> cols = new ArrayList<>(keyColumns(e));
-            if (e.title != null) {
-                cols.add(e.title);
-            }
-            for (String col : cols) {
-                sql.append(first ? "" : " OR ").append('`').append(col).append("` LIKE ?");
-                params.add("%" + filter + "%");
-                first = false;
-            }
-            if (e.filterColumn != null) {
-                sql.append(" OR `").append(e.filterColumn).append("`=?");
-                params.add(filter);
-            }
-            sql.append(')');
-        }
+        sql.append(where(e, filter, params));
         if (e.order != null) {
             sql.append(" ORDER BY ").append(e.order);
         }
-        sql.append(" LIMIT ").append(limit);
+        sql.append(" LIMIT ").append(limit).append(" OFFSET ").append(Math.max(0, offset));
         return Db.query(c, sql.toString(), params.toArray());
     }
 }

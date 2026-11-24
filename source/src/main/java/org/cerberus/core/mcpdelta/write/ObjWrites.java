@@ -106,6 +106,7 @@ final class ObjWrites {
         if (text == null) {
             return;
         }
+        WriteService.storable(text, ref.text(), diags, ctx.catalog.fourByteText());
         List<ObjDoc> parsed = ObjCodec.parse(text, ref.text(), diags);
         if (parsed.size() != 1 || !new ObjService.Ref(Specs.byKind(parsed.get(0).kind), parsed.get(0).key).text().equals(ref.text())) {
             diags.add(Diagnostic.error(ref.text(), 0, "an edit must keep the document's first line (kind and key)", null));
