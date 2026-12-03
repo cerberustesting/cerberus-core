@@ -385,9 +385,14 @@ public class WebSecurityKeycloakConfiguration {
 				.authorizedClientService(authorizedClientService)
 		);
 
+		// Closes the Cerberus session, then ends the Keycloak one and comes back to /LoggedOut.jsp (see the handler).
 		http.logout(logout -> logout
 						.logoutUrl("/Logout.jsp")
-						.logoutSuccessUrl("/LoggedOut.jsp")
+						.logoutSuccessHandler(new KeycloakLogoutSuccessHandler(
+								System.getProperty("org.cerberus.keycloak.url"),
+								System.getProperty("org.cerberus.keycloak.realm"),
+								System.getProperty("org.cerberus.keycloak.client"),
+								"/LoggedOut.jsp"))
 						.permitAll()
 		);
 

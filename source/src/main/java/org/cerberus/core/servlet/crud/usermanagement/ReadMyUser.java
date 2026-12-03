@@ -166,7 +166,8 @@ public class ReadMyUser extends HttpServlet {
                 String keyCloakUrl = StringUtil.addSuffixIfNotAlready(System.getProperty(Property.KEYCLOAKURL), "/");
 
                 menu.put("accountLink", keyCloakUrl + "realms/" + System.getProperty(Property.KEYCLOAKREALM) + "/account/");
-                menu.put("logoutLink", keyCloakUrl + "realms/" + System.getProperty(Property.KEYCLOAKREALM) + "/protocol/openid-connect/logout?redirect_uri=%LOGOUTURL%");
+                // Local logout first: the security configuration then ends the Keycloak session (KeycloakLogoutSuccessHandler).
+                menu.put("logoutLink", "./Logout.jsp");
             } else {
                 // Name displayed in menu
                 menu.put("nameDisplay", myUser.getLogin());
