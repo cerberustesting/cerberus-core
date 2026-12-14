@@ -1,0 +1,56 @@
+# Cerberus - single-host deployment: Cerberus + MySQL, authenticated by a Keycloak.
+#
+# This file does NOT contain Keycloak. Two ways to provide it:
+#  - your own Keycloak: set KEYCLOAK_URL / KEYCLOAK_REALM / KEYCLOAK_CLIENT / KEYCLOAK_CLIENT_SECRET
+#    in .env and keep only this file (COMPOSE_FILE=docker-compose.yml).
+#  - a bundled Keycloak (evaluation): add docker-compose.keycloak.yml, which is what
+#    .env.example does through COMPOSE_FILE.
+#
+# Configuration comes from the .env file next to this file (copy .env.example to .env).
+
+services:
+  database:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?set DB_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: cerberus
+      MYSQL_USER: cerberus
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    # The database is NOT published on the host: only Cerberus can reach it.
+
+  cerberus:
+    image: cerberustesting/cerberus-as-tomcat-keycloak:${CERBERUS_VERSION:-6.0-SNAPSHOT}
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DATABASE_HOST: database
+      DATABASE_PORT: "3306"
+      DATABASE_NAME: cerberus
+      DATABASE_USER: cerberus
+      DATABASE_PASSWORD: ${DB_PASSWORD}
+      # Keycloak >= 17: URL without "/auth". Must be the same URL for the browser and this container.
+      KEYCLOAK_URL: ${KEYCLOAK_URL:?set KEYCLOAK_URL in .env}
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM:-Cerberus}
+      KEYCLOAK_CLIENT: ${KEYCLOAK_CLIENT:-cerberus}
+      # client secret (setenv.sh does not forward it, JAVA_OPTS does)
+      JAVA_OPTS: -Dorg.cerberus.keycloak.secret=${KEYCLOAK_CLIENT_SECRET:?set KEYCLOAK_CLIENT_SECRET in .env}
+    ports:
+      - "${CERBERUS_PORT:-8080}:8080"
+    volumes:
+      - media:/opt/CerberusMedias/
+
+volumes:
+  db-data:
+  media:

@@ -1,0 +1,100 @@
+{
+  "realm": "Cerberus",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "bruteForceProtected": true,
+  "roles": {
+    "realm": [
+      {
+        "name": "TestRO"
+      },
+      {
+        "name": "Test"
+      },
+      {
+        "name": "TestStepLibrary"
+      },
+      {
+        "name": "TestAdmin"
+      },
+      {
+        "name": "TestDataManager"
+      },
+      {
+        "name": "Label"
+      },
+      {
+        "name": "RunTest"
+      },
+      {
+        "name": "IntegratorRO"
+      },
+      {
+        "name": "Integrator"
+      },
+      {
+        "name": "IntegratorNewChain"
+      },
+      {
+        "name": "IntegratorDeploy"
+      },
+      {
+        "name": "Administrator"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "cerberus",
+      "name": "Cerberus",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "${CERBERUS_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "${CERBERUS_PUBLIC_URL}/*"
+      ],
+      "webOrigins": [
+        "${CERBERUS_PUBLIC_URL}"
+      ],
+      "attributes": {
+        "post.logout.redirect.uris": "${CERBERUS_PUBLIC_URL}/*"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "admin",
+      "enabled": true,
+      "email": "admin@example.com",
+      "emailVerified": true,
+      "firstName": "Cerberus",
+      "lastName": "Admin",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${CERBERUS_ADMIN_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "TestRO",
+        "Test",
+        "TestStepLibrary",
+        "TestAdmin",
+        "TestDataManager",
+        "Label",
+        "RunTest",
+        "IntegratorRO",
+        "Integrator",
+        "IntegratorNewChain",
+        "IntegratorDeploy",
+        "Administrator"
+      ]
+    }
+  ]
+}

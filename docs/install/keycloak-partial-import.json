@@ -1,0 +1,77 @@
+{
+  "ifResourceExists": "SKIP",
+  "roles": {
+    "realm": [
+      {
+        "name": "TestRO",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "Test",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "TestStepLibrary",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "TestAdmin",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "TestDataManager",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "Label",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "RunTest",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "IntegratorRO",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "Integrator",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "IntegratorNewChain",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "IntegratorDeploy",
+        "description": "Cerberus role"
+      },
+      {
+        "name": "Administrator",
+        "description": "Cerberus role"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "cerberus",
+      "name": "Cerberus",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "https://CERBERUS_HOST/login/oauth2/code/keycloak"
+      ],
+      "webOrigins": [
+        "https://CERBERUS_HOST"
+      ],
+      "attributes": {
+        "post.logout.redirect.uris": "https://CERBERUS_HOST/LoggedOut.jsp"
+      }
+    }
+  ]
+}

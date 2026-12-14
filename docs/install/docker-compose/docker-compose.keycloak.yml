@@ -1,0 +1,36 @@
+# Bundled Keycloak, to be combined with docker-compose.yml (see COMPOSE_FILE in .env.example).
+# Evaluation only: start-dev, embedded database, plain HTTP. See README before production.
+#
+# Keycloak must be reachable under the SAME URL from the browser and from the Cerberus container
+# (KEYCLOAK_URL = http://KEYCLOAK_HOST:KEYCLOAK_PORT). The cerberus service therefore maps
+# KEYCLOAK_HOST to the Docker host, where the Keycloak port is published.
+
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:${KEYCLOAK_VERSION:-26.8}
+    restart: unless-stopped
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KC_HOSTNAME: ${KEYCLOAK_URL}
+      KC_HTTP_ENABLED: "true"
+      # values substituted into keycloak/cerberus-realm.json at import time
+      CERBERUS_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET}
+      CERBERUS_ADMIN_PASSWORD: ${CERBERUS_ADMIN_PASSWORD:?set CERBERUS_ADMIN_PASSWORD in .env}
+      CERBERUS_PUBLIC_URL: ${CERBERUS_PUBLIC_URL:-http://localhost:8080}
+    ports:
+      - "${KEYCLOAK_PORT:-8081}:8080"
+    volumes:
+      - ./keycloak/cerberus-realm.json:/opt/keycloak/data/import/cerberus-realm.json:ro
+      - keycloak-data:/opt/keycloak/data/h2
+
+  cerberus:
+    depends_on:
+      keycloak:
+        condition: service_started
+    extra_hosts:
+      - "${KEYCLOAK_HOST:-keycloak.localtest.me}:host-gateway"
+
+volumes:
+  keycloak-data:
