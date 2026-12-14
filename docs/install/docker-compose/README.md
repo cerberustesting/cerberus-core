@@ -10,9 +10,10 @@ Two modes, selected by one line in `.env`:
 | **A. Bundled Keycloak** | Evaluation, or you have no Keycloak | `cerberus`, `database`, `keycloak` |
 | **B. Your Keycloak** | Your organisation already runs Keycloak | `cerberus`, `database` |
 
-> **Status**: mode A (bundled Keycloak) was tested end to end on Docker Desktop (macOS): start-up, OIDC login,
-> roles, database initialisation, logout. Mode B (your Keycloak), the reverse proxy and the private CA cases
-> were not tested yet.
+> **Status**: tested end to end on Docker Desktop (macOS): start-up, OIDC login, roles, database initialisation,
+> logout. Mode A with the bundled Keycloak 26.8, and mode B against a separate Keycloak 26.8 (realm prepared with the
+> partial import of the Keycloak guide; users with realm roles, with client roles, and without any role). Plain HTTP
+> only: the reverse proxy / TLS and private CA cases were not tested yet.
 
 ## Prerequisites
 

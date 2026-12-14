@@ -78,6 +78,8 @@ For a first test, give one user all 12 roles.
 
 ## 3. Network and certificates
 
+- **Not `localhost`.** `KEYCLOAK_URL` is resolved from inside the Cerberus container, where `localhost` (and names such as
+  `localtest.me`) point to the container itself. Use a real DNS name or the IP of the machine hosting Keycloak.
 - **One URL for everybody.** `KEYCLOAK_URL` is used by the user's browser (login redirect) and by the
   Cerberus server (token, keys). It must be reachable from both, and tokens carry it as their issuer:
   it must equal the Keycloak hostname setting (`KC_HOSTNAME`), also behind a reverse proxy.
