@@ -10,8 +10,9 @@ Two modes, selected by one line in `.env`:
 | **A. Bundled Keycloak** | Evaluation, or you have no Keycloak | `cerberus`, `database`, `keycloak` |
 | **B. Your Keycloak** | Your organisation already runs Keycloak | `cerberus`, `database` |
 
-> **Status of this document**: the compose files are validated (`docker compose config`) but the full
-> start-up has not been tested end to end yet. Items marked *(to validate)* are known open points.
+> **Status**: mode A (bundled Keycloak) was tested end to end on Docker Desktop (macOS): start-up, OIDC login,
+> roles, database initialisation, logout. Mode B (your Keycloak), the reverse proxy and the private CA cases
+> were not tested yet.
 
 ## Prerequisites
 
@@ -31,10 +32,13 @@ docker compose up -d
 docker compose logs -f cerberus keycloak
 ```
 
-1. Wait until Keycloak and Tomcat have started (the first start also creates the database schema: a few minutes).
+1. Wait about a minute for Keycloak and Tomcat to start (`docker compose ps`).
 2. Open <http://localhost:8080/>: you are redirected to Keycloak.
 3. Log in with user `admin` and the value of `CERBERUS_ADMIN_PASSWORD`.
-4. The Keycloak console is on <http://keycloak.localtest.me:8081/> (user `admin`, password `KEYCLOAK_ADMIN_PASSWORD`).
+4. **Initialise the database** (first start only): the database is empty and is *not* created automatically.
+   Open **Administration > Database Maintenance** and click the apply button; repeat until the page reports the
+   database is up to date (the first run applies most of the ~1950 steps, the last ones may need extra clicks).
+5. The Keycloak console is on <http://keycloak.localtest.me:8081/> (user `admin`, password `KEYCLOAK_ADMIN_PASSWORD`).
 
 `keycloak.localtest.me` is a public DNS name that resolves to `127.0.0.1`. Keycloak has to be reachable under
 the same URL from your browser and from the Cerberus container; the compose file maps that name to the Docker
@@ -134,7 +138,7 @@ docker compose exec -T database sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" cer
 1. Back up (above).
 2. Change `CERBERUS_VERSION` in `.env`.
 3. `docker compose pull && docker compose up -d`
-4. The first connection after an upgrade asks to apply the database update. Accept it.
+4. Apply the database update: Administration > Database Maintenance.
 
 Rollback: restore the backup taken at step 1 **and** go back to the previous `CERBERUS_VERSION`
 (database migrations are not reversible).
@@ -158,12 +162,12 @@ docker compose down -v     # DELETES database, media and (mode A) Keycloak data
 | Symptom | Cause / fix |
 |---|---|
 | `set DB_PASSWORD in .env` (or another `set ... in .env`) | `.env` is missing or incomplete: `cp .env.example .env` and fill it |
-| Blank page or 404 right after start | First start still initialising the schema: wait and check the logs |
+| Errors such as `Table 'cerberus.invariant' doesn't exist` in the logs, empty pages | The database is not initialised yet: Administration > Database Maintenance (see quick start). The same errors appear in the logs before this step, this is expected |
 | `Access denied for user 'cerberus'` | The password was changed after the first start. Reset the volume (`down -v`) or change it inside MySQL |
 | Port already in use | Change `CERBERUS_PORT` / `KEYCLOAK_PORT` in `.env` |
 | Keycloak: `Invalid parameter: redirect_uri` | `CERBERUS_PUBLIC_URL` (mode A, before first start) or the client's redirect URI (mode B) differs from the URL in the browser |
 | Login loops or fails after the Keycloak page | The Cerberus container cannot reach `KEYCLOAK_URL`, or the client secret differs between `.env` and Keycloak |
-| Logged in but nothing is allowed | The user has none of the 12 Cerberus roles |
+| Logged in but pages answer 403 | The user has none of the 12 Cerberus roles, or the roles are not in the **ID token** (client mapper missing, see the Keycloak guide) |
 | Pull fails behind a corporate proxy | Configure the Docker daemon proxy or use a private registry mirror |
 
 More cases (private CA, outbound proxy, issuer mismatch): [`../keycloak-existing.md`](../keycloak-existing.md).

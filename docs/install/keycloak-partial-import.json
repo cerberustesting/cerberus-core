@@ -71,7 +71,36 @@
       ],
       "attributes": {
         "post.logout.redirect.uris": "https://CERBERUS_HOST/LoggedOut.jsp"
-      }
+      },
+      "protocolMappers": [
+        {
+          "name": "realm roles (ID token, userinfo)",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "multivalued": "true",
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.claim": "true"
+          }
+        },
+        {
+          "name": "client roles (ID token, userinfo)",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "config": {
+            "multivalued": "true",
+            "usermodel.clientRoleMapping.clientId": "cerberus",
+            "claim.name": "resource_access.cerberus.roles",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.claim": "true"
+          }
+        }
+      ]
     }
   ]
 }

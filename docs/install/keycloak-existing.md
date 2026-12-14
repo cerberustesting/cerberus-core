@@ -56,8 +56,20 @@ Cerberus authorises with these 12 roles:
 | `Administrator` | Application administration |
 
 Roles can be **realm roles** or **roles of the `cerberus` client**. Cerberus reads both
-(`realm_access.roles` and `resource_access.<client>.roles` in the token).
+(`realm_access.roles` and `resource_access.<client>.roles`).
 On a shared realm, prefer client roles: nothing is added to the corporate realm.
+
+**The roles must be in the ID token.** Cerberus reads them from the ID token of the login, whereas Keycloak only
+puts them in the access token by default. Without this, login works but every page answers 403.
+The partial import already adds two mappers to the client; to do it by hand, in **Clients > cerberus > Client
+scopes > cerberus-dedicated > Add mapper > By configuration**:
+
+| Mapper type | Claim name | Add to ID token / access token / userinfo |
+|---|---|---|
+| User Realm Role | `realm_access.roles` | On / On / On |
+| User Client Role (client `cerberus`) | `resource_access.cerberus.roles` | On / On / On |
+
+Keep only the one matching where you put the roles (both is harmless).
 
 Give users the roles directly, through groups, or by mapping your LDAP/AD groups
 (**User federation > your provider > Mappers > role-ldap-mapper / group-ldap-mapper**).
@@ -94,15 +106,15 @@ For a first test, give one user all 12 roles.
 
 ## 4. Check
 
-1. In the realm: **Clients > cerberus > Client scopes > Evaluate**, pick a user, **Generated access token**:
-   the roles must appear under `realm_access` or `resource_access.cerberus`.
+1. In the realm: **Clients > cerberus > Client scopes > Evaluate**, pick a user, **Generated ID token**
+   (not only the access token): the roles must appear under `realm_access` or `resource_access.cerberus`.
 2. Open Cerberus: you are redirected to Keycloak, then back to the home page.
 3. Log out: you land on Cerberus' logged-out page.
 
 | Symptom | Likely cause |
 |---|---|
 | Keycloak says `Invalid parameter: redirect_uri` | Redirect URI differs from the URL in the browser (scheme, host, port, trailing path) |
-| Back on Cerberus but access denied / empty menus | User has none of the 12 roles |
+| Back on Cerberus but pages answer 403 / empty menus | User has none of the 12 roles, or the roles are not in the ID token (mapper, see section 2) |
 | `PKIX path building failed` in logs | Private CA not trusted by the Cerberus JVM |
 | `invalid_token` / issuer mismatch | `KEYCLOAK_URL` differs from the Keycloak hostname setting |
 | Login works from the browser, fails at the token step | Cerberus container cannot reach `KEYCLOAK_URL` (DNS, firewall, proxy) |

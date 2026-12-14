@@ -22,8 +22,8 @@ services:
     ports:
       - "${KEYCLOAK_PORT:-8081}:8080"
     volumes:
-      - ./keycloak/cerberus-realm.json:/opt/keycloak/data/import/cerberus-realm.json:ro
-      - keycloak-data:/opt/keycloak/data/h2
+      - ./keycloak/cerberus-realm.json:/opt/keycloak/data/import/Cerberus-realm.json:ro
+      - keycloak-data:/opt/keycloak/data
 
   cerberus:
     depends_on:
